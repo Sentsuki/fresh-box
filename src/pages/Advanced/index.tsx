@@ -6,46 +6,46 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "../../components/ui/Button";
+import { PageHeader } from "../../components/ui/PageHeader";
 import { Select } from "../../components/ui/Select";
 import { SettingCard, SettingGroup } from "../../components/ui/SettingCard";
 import { Switch } from "../../components/ui/Switch";
-import { PageHeader } from "../../components/ui/PageHeader";
-import { Tabs, TabContent } from "../../components/ui/Tabs";
-import { useToast } from "../../hooks/useToast";
+import { TabContent, Tabs } from "../../components/ui/Tabs";
 import {
   STACK_OPTIONS,
   usePriorityConfig,
 } from "../../hooks/usePriorityConfig";
-import { LOG_LEVELS } from "../../types/app";
+import { useToast } from "../../hooks/useToast";
 import {
   clearConfigOverride,
+  deleteAllCrashReports,
+  deleteAllOomReports,
+  deleteAllPowerReports,
+  deleteCrashReport,
+  deleteOomReport,
+  deletePowerReport,
   disableConfigOverride,
   enableConfigOverride,
-  isConfigOverrideEnabled,
-  loadConfigOverride,
-  saveConfigOverride,
-  listCrashReports,
-  readCrashReport,
-  deleteCrashReport,
   exportCrashReport,
-  deleteAllCrashReports,
-  listOomReports,
-  readOomReport,
-  deleteOomReport,
   exportOomReport,
-  deleteAllOomReports,
-  listPowerReports,
-  readPowerReport,
-  deletePowerReport,
   exportPowerReport,
-  deleteAllPowerReports,
+  isConfigOverrideEnabled,
+  listCrashReports,
+  listOomReports,
+  listPowerReports,
+  loadConfigOverride,
+  readCrashReport,
+  readOomReport,
+  readPowerReport,
+  saveConfigOverride,
 } from "../../services/api";
-import { CoreInfoGroup } from "./CoreInfoGroup";
-import DiagnosticsTab from "./DiagnosticsTab";
-import { ReportsPanel } from "./ReportsPanel";
-import { OomSettingsPanel, PowerSettingsPanel } from "./ReportSettings";
 import { queryKeys } from "../../services/queryClient";
 import { getErrorMessage } from "../../services/tauri";
+import { LOG_LEVELS } from "../../types/app";
+import { CoreInfoGroup } from "./CoreInfoGroup";
+import DiagnosticsTab from "./DiagnosticsTab";
+import { OomSettingsPanel, PowerSettingsPanel } from "./ReportSettings";
+import { ReportsPanel } from "./ReportsPanel";
 
 /** TUN Stack / Core Log Level — moved here from Settings: both tune the
  * running sing-box config the same way the JSON editor below does, so they
@@ -244,11 +244,11 @@ function CoreTab() {
         </div>
       </div>
 
-      <div className="bg-(--wb-surface-layer) rounded-(--wb-radius-lg) border border-(--wb-border-subtle) overflow-hidden flex-1 min-h-[400px]">
+      <div className="bg-(--wb-surface-layer) rounded-(--wb-radius-lg) border border-(--wb-border-subtle) overflow-hidden flex-1 min-h-100">
         <textarea
           value={rawJson}
           onChange={(e) => setDraft(e.target.value)}
-          className="w-full h-full min-h-[400px] font-mono text-sm p-4 bg-transparent text-(--wb-text-primary) resize-y outline-none"
+          className="w-full h-full min-h-100 font-mono text-sm p-4 bg-transparent text-(--wb-text-primary) resize-y outline-none"
           placeholder="{...}"
           spellCheck={false}
         />
