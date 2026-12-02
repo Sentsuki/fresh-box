@@ -43,10 +43,32 @@
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
+  ; `service install` both creates a fresh service and updates an existing
+  ; one in place (new exe path/args, then stop + start) — see
+  ; `serviceInstall` in cmd_service_windows.go upstream — so this is the
+  ; right call for first installs and upgrades alike.
   DetailPrint "Installing sing-box-daemon service..."
   nsExec::ExecToLog '"$INSTDIR\resources\daemon\sing-box-daemon.exe" service install --working-directory "C:\ProgramData\sing-box-daemon"'
   Pop $0
   DetailPrint "sing-box-daemon service install exit code: $0"
+
+  ; Non-zero exit code (or "error" if nsExec couldn't launch the exe at
+  ; all) means the service isn't registered/running, and the app can't
+  ; connect without it. Don't let the installer report success in that
+  ; case. This runs at the very end of the Install section, so the app's
+  ; files and its Add/Remove Programs entry are already in place: we fail
+  ; the install *without* rolling those back — on an upgrade the previous
+  ; version's files are already overwritten, so rolling back would leave
+  ; the user with nothing, while keeping them leaves the app's own repair
+  ; paths working: the DaemonGate prompt shown on launch
+  ; (src/components/global/DaemonGate.tsx) and the Install/Restart Service
+  ; buttons in Settings (see the header comment). Aborting also skips
+  ; `.onInstSuccess` (no auto-relaunch after an updater run) and keeps the
+  ; passive-mode window open, so the failure is actually visible.
+  ${If} $0 != 0
+    MessageBox MB_OK|MB_ICONSTOP "fresh-box was installed, but the sing-box-daemon service could not be registered or started (exit code: $0).$\r$\n$\r$\nSee 'Show details' in the installer for the daemon's output. When you open fresh-box it will offer to install or start the service (also available under Settings), or you can run this installer again." /SD IDOK
+    Abort "sing-box-daemon service installation failed (exit code: $0)."
+  ${EndIf}
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
