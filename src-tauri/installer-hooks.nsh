@@ -14,7 +14,73 @@
 ; as a manual fallback/repair path for anyone who skips this, upgrades the
 ; daemon binary in place, or hits an installer that predates this hook.
 
+; Refuses to install anywhere outside Program Files.
+;
+; boxdd's `service install` (`secureWindowsInstallation` in
+; security_windows.go upstream) only accepts an install directory on a
+; fixed NTFS drive whose every ancestor is owned by SYSTEM/Administrators/
+; TrustedInstaller and isn't writable by anyone else. Program Files meets
+; that out of the box; a typical custom pick like `D:\Apps\fresh-box`
+; doesn't (`D:\Apps` is usually owned by the user and inherits
+; Authenticated Users: Modify), and neither does a removable or exFAT
+; drive. Without this check such an install copies every file and only
+; fails at the very end when registering the service — and every later
+; retry (DaemonGate, Settings) fails the same way, since the location
+; itself is the problem. Checking the location up front, before anything
+; is stopped or copied, turns that into a clear message instead.
+;
+; Deliberately stricter than boxdd's real check: a hand-secured directory
+; elsewhere would pass boxdd but is rejected here. Re-implementing the
+; full ACL walk in the installer (as sing-box-for-desktop's
+; installer-preflight.ps1 does) isn't worth it for that edge case.
+;
+; Kept as its own macro (not inlined into NSIS_HOOK_PREINSTALL) so it can
+; be exercised on its own without also running that hook's
+; `taskkill sing-box-daemon.exe`.
+!macro FRESHBOX_REQUIRE_PROGRAM_FILES
+  ; Normalize first so `C:\Program Files\..\Apps` can't sneak past the
+  ; prefix check. Win32 GetFullPathNameW doesn't require the path to exist;
+  ; on failure fall back to the raw `$INSTDIR`, which only makes the check
+  ; stricter, never looser.
+  System::Call 'kernel32::GetFullPathNameW(w "$INSTDIR", i ${NSIS_MAX_STRLEN}, w .r0, p 0) i .r1'
+  ${If} $1 == 0
+  ${OrIf} $1 >= ${NSIS_MAX_STRLEN}
+    StrCpy $0 "$INSTDIR"
+  ${EndIf}
+
+  ; Prefixes include the trailing backslash, so `C:\Program Files Evil\...`
+  ; doesn't match. `==` in LogicLib is StrCmp, i.e. case-insensitive.
+  StrCpy $1 0
+  StrLen $2 "$PROGRAMFILES64\"
+  StrCpy $3 $0 $2
+  ${If} $3 == "$PROGRAMFILES64\"
+    StrCpy $1 1
+  ${EndIf}
+  StrLen $2 "$PROGRAMFILES32\"
+  StrCpy $3 $0 $2
+  ${If} $3 == "$PROGRAMFILES32\"
+    StrCpy $1 1
+  ${EndIf}
+
+  ${If} $1 == 0
+    ; Tauri's Install section runs `SetOutPath $INSTDIR` right before this
+    ; hook, so the target directory may have just been created. Remove it
+    ; if (and only if) it's still empty — plain RMDir never deletes
+    ; contents, so an existing install at that path is left untouched.
+    ; Step out of it first: a process can't remove its own current
+    ; directory.
+    SetOutPath "$TEMP"
+    RMDir "$INSTDIR"
+    MessageBox MB_OK|MB_ICONSTOP "fresh-box must be installed inside Program Files:$\r$\n$PROGRAMFILES64$\r$\n$\r$\nIts background service (sing-box-daemon) only runs from a folder that standard users can't modify, and the selected folder doesn't qualify:$\r$\n$INSTDIR$\r$\n$\r$\nNo files were installed. Please run the installer again and keep the default location." /SD IDOK
+    Abort "fresh-box must be installed inside Program Files."
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
+  ; Before touching anything (stopping the daemon, copying files), make
+  ; sure the location can actually host the service at all.
+  !insertmacro FRESHBOX_REQUIRE_PROGRAM_FILES
+
   ; Runs before any files are copied. On an in-place upgrade, `$INSTDIR`
   ; already points at the *previous* install, and its sing-box-daemon
   ; Windows service (plus any per-session worker relay processes fresh-box
