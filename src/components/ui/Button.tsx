@@ -29,7 +29,7 @@ const variantClasses = {
   ghost:
     "bg-transparent hover:bg-(--wb-surface-hover) border border-transparent text-(--wb-text-primary)",
   danger: cn(
-    "bg-(--wb-error) enabled:hover:bg-(--wb-error-hover) enabled:active:bg-(--wb-error-hover) text-white border border-transparent font-medium",
+    "bg-(--wb-error) enabled:hover:bg-(--wb-error-hover) enabled:active:bg-(--wb-error-hover) text-(--wb-error-fg) border border-transparent font-medium",
     filledDisabled,
   ),
 };

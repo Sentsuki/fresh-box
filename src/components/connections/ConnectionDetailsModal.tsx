@@ -59,7 +59,7 @@ function ConnectionDetails({
   return (
     <>
       {/* Header */}
-      <div className="flex items-center justify-between px-6 py-4 bg-black/5">
+      <div className="flex items-center justify-between px-6 py-4 bg-(--wb-dialog-header-bg)">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-full bg-(--wb-accent)/10 flex items-center justify-center text-(--wb-accent)">
             <GlobeRegular className="text-xl" />
@@ -92,7 +92,7 @@ function ConnectionDetails({
                 <InfoRegular className="text-sm" />
                 Summary
               </h4>
-              <div className="grid gap-px bg-(--wb-border-subtle) rounded-lg border border-(--wb-border-subtle) overflow-hidden shadow-sm">
+              <div className="grid gap-px bg-(--wb-border-subtle) rounded-lg border border-(--wb-border-subtle) overflow-hidden">
                 <PropertyRow label="Host" value={metadata.host || "--"} />
                 <PropertyRow
                   label="Destination"
@@ -141,7 +141,7 @@ function ConnectionDetails({
                 Route & Rule
               </h4>
               <div className="space-y-3">
-                <div className="p-4 rounded-lg bg-(--wb-surface-layer) border border-(--wb-border-subtle) shadow-sm">
+                <div className="p-4 rounded-lg bg-(--wb-surface-layer) border border-(--wb-border-subtle)">
                   <p className="text-[11px] font-bold text-(--wb-text-tertiary) uppercase tracking-tighter mb-1.5">
                     Chain
                   </p>
@@ -169,7 +169,7 @@ function ConnectionDetails({
                   </div>
                 </div>
 
-                <div className="p-4 rounded-lg bg-(--wb-surface-layer) border border-(--wb-border-subtle) shadow-sm">
+                <div className="p-4 rounded-lg bg-(--wb-surface-layer) border border-(--wb-border-subtle)">
                   <p className="text-[11px] font-bold text-(--wb-text-tertiary) uppercase tracking-tighter mb-1.5">
                     Rule
                   </p>
@@ -189,9 +189,9 @@ function ConnectionDetails({
               <DocumentRegular className="text-sm" />
               Metadata (JSON)
             </h4>
-            <div className="flex-1 rounded-lg border border-(--wb-border-default) bg-[#1e1e1e] p-4 font-mono text-[11px] leading-relaxed overflow-hidden flex flex-col shadow-inner">
+            <div className="flex-1 rounded-lg border border-(--wb-border-default) bg-(--wb-code-bg) p-4 font-mono text-[11px] leading-relaxed overflow-hidden flex flex-col shadow-inner">
               <div className="flex-1 overflow-auto scrollbar-thin">
-                <pre className="text-sky-300/90 whitespace-pre-wrap break-all">
+                <pre className="text-(--wb-code-fg) whitespace-pre-wrap break-all">
                   {JSON.stringify(connection, null, 2)}
                 </pre>
               </div>
@@ -201,7 +201,7 @@ function ConnectionDetails({
       </div>
 
       {/* Footer */}
-      <div className="px-6 py-4 bg-black/10 flex items-center justify-between border-t border-(--wb-border-default)">
+      <div className="px-6 py-4 bg-(--wb-dialog-footer-bg) flex items-center justify-between border-t border-(--wb-border-default)">
         <div className="text-[11px] text-(--wb-text-tertiary) font-medium">
           Connection ID:{" "}
           <span className="font-mono text-[10px]">{connection.id}</span>

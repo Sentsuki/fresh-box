@@ -30,7 +30,7 @@ export function SettingCard({
       disabled={disabled}
       className={cn(
         "w-full flex items-center gap-4 px-4 py-3 min-h-[72px]",
-        "bg-(--wb-surface-layer) border border-(--wb-border-subtle) rounded-(--wb-radius-md) shadow-sm",
+        "bg-(--wb-surface-layer) border border-(--wb-border-subtle) rounded-(--wb-radius-md)",
         isClickable
           ? "cursor-pointer hover:bg-(--wb-surface-hover) active:bg-(--wb-surface-active) transition-colors text-left"
           : "",

@@ -244,7 +244,7 @@ function CoreTab() {
         </div>
       </div>
 
-      <div className="bg-(--wb-surface-layer) rounded-(--wb-radius-lg) border border-(--wb-border-subtle) shadow-sm overflow-hidden flex-1 min-h-[400px]">
+      <div className="bg-(--wb-surface-layer) rounded-(--wb-radius-lg) border border-(--wb-border-subtle) overflow-hidden flex-1 min-h-[400px]">
         <textarea
           value={rawJson}
           onChange={(e) => setDraft(e.target.value)}

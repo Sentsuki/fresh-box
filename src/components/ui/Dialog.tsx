@@ -30,7 +30,7 @@ export function DialogShell({
       }}
     >
       <BaseDialog.Portal>
-        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-black/50 transition-opacity duration-200 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+        <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-(--wb-overlay) transition-opacity duration-200 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
         <BaseDialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-4">
           {/* 不加外阴影：暗色下阴影叠在 Mica 上会合成出一圈光晕（见 Select）。 */}
           <BaseDialog.Popup
@@ -74,7 +74,7 @@ export function Dialog({
 }: DialogProps) {
   return (
     <DialogShell open={isOpen} onClose={onClose} className="max-w-md">
-      <div className="flex items-center justify-between px-6 py-4 bg-black/5 border-b border-(--wb-border-subtle)">
+      <div className="flex items-center justify-between px-6 py-4 bg-(--wb-dialog-header-bg) border-b border-(--wb-border-subtle)">
         <div className="flex items-center gap-2">
           {icon && <span className="text-(--wb-accent) text-lg">{icon}</span>}
           <DialogTitle className="text-base font-semibold text-(--wb-text-primary)">
@@ -100,7 +100,7 @@ export function Dialog({
       </div>
 
       {footer && (
-        <div className="flex justify-end gap-2 px-6 py-4 bg-black/10 border-t border-(--wb-border-subtle)">
+        <div className="flex justify-end gap-2 px-6 py-4 bg-(--wb-dialog-footer-bg) border-t border-(--wb-border-subtle)">
           {footer}
         </div>
       )}

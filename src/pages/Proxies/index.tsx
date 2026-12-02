@@ -321,7 +321,6 @@ const GroupCard = memo(function GroupCard({
     <CollapsibleCard
       open={!collapsed}
       onOpenChange={(open) => void setProxyGroupCollapsed(group.name, !open)}
-      className="shadow-sm"
       trigger={
         <div className="flex items-center justify-between gap-3 min-w-0">
           <GroupTrigger

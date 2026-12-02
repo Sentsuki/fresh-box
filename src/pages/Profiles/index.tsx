@@ -288,7 +288,7 @@ function ProfileCard({
   return (
     <div
       className={[
-        "relative overflow-hidden flex flex-col p-4 rounded-(--wb-radius-md) border transition-all duration-200 shadow-sm",
+        "relative overflow-hidden flex flex-col p-4 rounded-(--wb-radius-md) border transition-all duration-200",
         selected
           ? "bg-(--wb-surface-selected) border-(--wb-accent) cursor-default"
           : "bg-(--wb-surface-layer) border-(--wb-border-subtle) hover:bg-(--wb-surface-hover) cursor-pointer",
@@ -300,7 +300,7 @@ function ProfileCard({
       )}
       <div className="flex items-start gap-3 mb-4">
         <div
-          className={`p-2 rounded-lg shrink-0 ${selected ? "bg-(--wb-accent) text-white" : "bg-(--wb-surface-base) text-(--wb-text-secondary)"}`}
+          className={`p-2 rounded-lg shrink-0 ${selected ? "bg-(--wb-accent) text-(--wb-accent-fg)" : "bg-(--wb-surface-base) text-(--wb-text-secondary)"}`}
         >
           <Icon className="text-xl" />
         </div>
@@ -410,7 +410,7 @@ function ProfileEditForm({
   };
 
   return (
-    <div className="flex flex-col gap-3 p-4 rounded-(--wb-radius-md) border border-(--wb-border-subtle) bg-(--wb-surface-layer) shadow-sm">
+    <div className="flex flex-col gap-3 p-4 rounded-(--wb-radius-md) border border-(--wb-border-subtle) bg-(--wb-surface-layer)">
       <Input
         label="Name"
         autoFocus

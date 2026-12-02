@@ -27,7 +27,7 @@ export function EmptyState({
       className={cn(
         "flex flex-col items-center justify-center gap-2 text-center text-sm text-(--wb-text-secondary)",
         variant === "card"
-          ? "py-8 bg-(--wb-surface-layer) border border-(--wb-border-subtle) rounded-(--wb-radius-md) shadow-sm"
+          ? "py-8 bg-(--wb-surface-layer) border border-(--wb-border-subtle) rounded-(--wb-radius-md)"
           : "h-full w-full opacity-70",
         className,
       )}
