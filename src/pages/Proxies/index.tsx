@@ -421,13 +421,26 @@ function GroupList({
           data-index={item.index}
           ref={virtualizer.measureElement}
           className="absolute left-0 top-0 w-full"
-          style={{ transform: `translateY(${item.start - scrollMargin}px)` }}
+          style={{
+            transform: `translateY(${snapToDevicePixel(item.start - scrollMargin)}px)`,
+          }}
         >
           {renderGroup(groups[item.index])}
         </div>
       ))}
     </div>
   );
+}
+
+/** 把位移对齐到物理像素。
+ *
+ * 分组卡片的高度是 `measureElement` 实测的，Windows 开了 125% / 150% 缩放时
+ * 经常是小数，累加出来的 `start` 也就落在半个像素上 —— transform 不做像素
+ * 对齐，整组卡片里的字都会被重采样得发虚。只取整到 CSS 像素不够：150% 下
+ * 1 CSS px 是 1.5 个物理像素，所以按 devicePixelRatio 对齐。 */
+function snapToDevicePixel(px: number): number {
+  const dpr = window.devicePixelRatio || 1;
+  return Math.round(px * dpr) / dpr;
 }
 
 const EMPTY_GROUPS: ProxyGroupOverview[] = [];
