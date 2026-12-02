@@ -75,12 +75,8 @@ body {
   background: var(--wb-scrollbar-thumb-hover);
 }
 
-/* Simply remove Toast shadows globally */
-[class*="fui-Toast"] {
-  box-shadow: none !important;
-}
-
-/* Global Segmented Control (Tab Switcher) styles */
+/* Global Segmented Control (Tab Switcher) styles —— 和弹层一样不要外阴影，
+   暗色下阴影叠在 Mica 上会出光晕。 */
 .winui-segmented-control {
   box-shadow: none !important;
 }

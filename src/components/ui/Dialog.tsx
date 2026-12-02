@@ -32,9 +32,10 @@ export function DialogShell({
       <BaseDialog.Portal>
         <BaseDialog.Backdrop className="fixed inset-0 z-50 bg-black/50 transition-opacity duration-200 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
         <BaseDialog.Viewport className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          {/* 不加外阴影：暗色下阴影叠在 Mica 上会合成出一圈光晕（见 Select）。 */}
           <BaseDialog.Popup
             className={cn(
-              "flex flex-col w-full rounded-(--wb-radius-lg) bg-(--wb-surface-flyout) border border-(--wb-border-default) shadow-2xl overflow-hidden outline-none",
+              "flex flex-col w-full rounded-(--wb-radius-lg) bg-(--wb-surface-flyout) border border-(--wb-border-default) overflow-hidden outline-none",
               "transition-[opacity,scale] duration-200",
               "data-[starting-style]:opacity-0 data-[starting-style]:scale-95",
               "data-[ending-style]:opacity-0 data-[ending-style]:scale-95",
