@@ -164,12 +164,15 @@ export default function Profiles() {
             >
               Cancel
             </Button>
+            {/* 文字固定、加载时只加转圈；没有图标格子可占，所以给个最小宽度
+                把「转圈 + Add」装下，按钮不会变宽去挤旁边的 Cancel。 */}
             <Button
               variant="accent"
+              className="min-w-20"
               onClick={() => void handleAddSubscription()}
-              disabled={pendingOperation}
+              loading={pendingOperation}
             >
-              {pendingOperation ? "Adding..." : "Add"}
+              Add
             </Button>
           </>
         }

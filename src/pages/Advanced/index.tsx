@@ -231,13 +231,15 @@ function CoreTab() {
           >
             Clear
           </Button>
+          {/* 保存中只把图标换成转圈，文字不变：换成 "Saving..." 会让按钮
+              宽度跟着变，保存又很快，那一帧文字会叠到旁边的 Clear 上。 */}
           <Button
             variant="accent"
             icon={<SaveRegular />}
-            disabled={save.isPending}
+            loading={save.isPending}
             onClick={() => save.mutate(rawJson)}
           >
-            {save.isPending ? "Saving..." : "Save Overrides"}
+            Save Overrides
           </Button>
         </div>
       </div>

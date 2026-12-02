@@ -70,7 +70,15 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(
         {...props}
       >
         {loading ? (
-          <Spinner size="sm" className="mr-0.5 border-t-current" />
+          icon ? (
+            // 有图标时，转圈占住和图标完全一样的格子（1em，字号 1.1em），
+            // 加载前后按钮宽度不变，旁边的按钮不会被挤得跳一下。
+            <span className="shrink-0 text-[1.1em] inline-flex">
+              <Spinner className="w-[1em] h-[1em] border-t-current" />
+            </span>
+          ) : (
+            <Spinner size="sm" className="mr-0.5 border-t-current" />
+          )
         ) : (
           icon && <span className="shrink-0 text-[1.1em]">{icon}</span>
         )}
