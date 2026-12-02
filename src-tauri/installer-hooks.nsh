@@ -146,14 +146,66 @@
 
   ; `service uninstall` only deregisters the service — it doesn't remove
   ; its own working directory (see `serviceUninstall` in
-  ; cmd_service_windows.go upstream), so that's left behind unless we
-  ; clean it up ourselves. This is daemon-internal state, not user data,
-  ; so removing it unconditionally is safe.
-  RMDir /r "C:\ProgramData\sing-box-daemon"
+  ; cmd_service_windows.go upstream). That directory is NOT just
+  ; daemon-internal bookkeeping: sing-box itself runs inside the per-user
+  ; subdirectory `users\<sha256(SID)>\` (`userWorkingDirectory` in
+  ; boxdd's snapshot.go), so it holds the profile's `cache.db` — the
+  ; nodes picked in each selector group (`StoreSelected`), plus the clash
+  ; mode, downloaded rule-sets and FakeIP state.
+  ;
+  ; So only wipe it when the user explicitly asked for that, via the
+  ; "Delete the application data" checkbox Tauri's template adds to the
+  ; uninstall confirm page (`$DeleteAppDataCheckboxState`, set in
+  ; `un.ConfirmLeave`; it stays empty — i.e. keep — for passive/silent
+  ; uninstalls, which skip that page). This matters most for the
+  ; installer's "Uninstall before installing" upgrade path: it runs this
+  ; uninstaller first, and deleting here used to lose every node
+  ; selection on what the user thought was just an upgrade. Never wipe in
+  ; /UPDATE mode either, matching the template's own app-data cleanup
+  ; condition right after this hook.
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    DetailPrint "Deleting sing-box-daemon data (C:\ProgramData\sing-box-daemon)..."
+    RMDir /r "C:\ProgramData\sing-box-daemon"
+  ${EndIf}
 
-  ; Deliberately NOT touching %LOCALAPPDATA%\fresh-box here — that's where
-  ; the user's own subscriptions/settings live (see
-  ; `config::paths::get_app_data_root` on the Rust side), and wiping
-  ; personal data on a plain uninstall isn't standard Windows app
-  ; behavior. Revisit if a "remove my data too" opt-in is wanted later.
+  ; %LOCALAPPDATA%\fresh-box (subscriptions/settings) is handled in
+  ; NSIS_HOOK_POSTUNINSTALL below, not here: this hook runs *before* the
+  ; template's CheckIfAppIsRunning, so the app may still be open and
+  ; holding fresh-box.db.
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ; Deletes fresh-box's own per-user data — %LOCALAPPDATA%\fresh-box,
+  ; i.e. subscriptions/profiles, fresh-box.db (settings, selected
+  ; profile), logs; see `config::paths::get_app_data_root` on the Rust
+  ; side — under the same opt-in as the daemon data above: the "Delete
+  ; the application data" checkbox, never in /UPDATE mode. Without this
+  ; that checkbox only removed Tauri's %LOCALAPPDATA%\com.freshbox.client
+  ; (just the WebView2 cache — the frontend keeps no state there) and
+  ; left the data users actually care about behind. Runs after the
+  ; template's CheckIfAppIsRunning, so the app is closed by now.
+  ${If} $DeleteAppDataCheckboxState = 1
+  ${AndIf} $UpdateMode <> 1
+    ; The uninstaller runs in the perMachine "all" context, where
+    ; $LOCALAPPDATA means C:\ProgramData. Switch to the (elevated) user's
+    ; own profile, same as the template does for its BUNDLEID cleanup
+    ; right before this hook.
+    SetShellVarContext current
+    StrCpy $0 "$LOCALAPPDATA\fresh-box"
+    ${If} ${FileExists} "$0\*.*"
+      DetailPrint "Deleting fresh-box data ($0)..."
+      ; NOT `RMDir /r`: this runs elevated, the directory is writable by
+      ; the unprivileged user, and NSIS's RMDir /r follows junctions —
+      ; verified: a junction planted inside the tree got its *target's*
+      ; files deleted. That would let anyone who can write to this user
+      ; profile turn the uninstall into an elevated delete of arbitrary
+      ; files. `rd /s /q` removes a junction/symlink itself without
+      ; descending into it (also verified, both for a link inside the
+      ; tree and for the tree root being a link).
+      nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c rd /s /q "$0"'
+      Pop $1
+      DetailPrint "fresh-box data delete exit code: $1"
+    ${EndIf}
+  ${EndIf}
 !macroend
