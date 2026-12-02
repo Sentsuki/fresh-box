@@ -62,10 +62,13 @@ export function Select<T extends string | number>({
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
         <BaseSelect.Positioner sideOffset={4} className="z-50 outline-none">
+          {/* 不加阴影：阴影是画在弹层框外的一圈半透明像素，暗色下那里底下
+              直接是 Mica（窗口透明），DWM 合成出来是一圈发亮的光晕。边框
+              已经足够把弹层和背景分开。 */}
           <BaseSelect.Popup
             className={cn(
               "min-w-(--anchor-width) max-h-(--available-height) overflow-y-auto custom-scrollbar p-1",
-              "rounded-(--wb-radius-md) border border-(--wb-border-default) bg-(--wb-surface-flyout) shadow-xl outline-none",
+              "rounded-(--wb-radius-md) border border-(--wb-border-default) bg-(--wb-surface-flyout) outline-none",
               "origin-(--transform-origin) transition-[opacity,scale] duration-100",
               "data-starting-style:opacity-0 data-starting-style:scale-95",
               "data-ending-style:opacity-0 data-ending-style:scale-95",
