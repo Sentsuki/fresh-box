@@ -27,7 +27,8 @@ function ToastList() {
       toast={item}
       swipeDirection="right"
       className={[
-        "flex gap-3 w-full p-3 pr-2 rounded-(--wb-radius-lg) shadow-xl",
+        // 不加外阴影：暗色下阴影叠在 Mica 上会合成出一圈光晕（见 Select）。
+        "flex gap-3 w-full p-3 pr-2 rounded-(--wb-radius-lg)",
         "bg-(--wb-surface-flyout) border border-(--wb-border-default)",
         "transition-[opacity,translate] duration-200",
         "translate-x-[var(--toast-swipe-movement-x,0px)]",

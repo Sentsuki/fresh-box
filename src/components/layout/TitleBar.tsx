@@ -64,7 +64,7 @@ export function TitleBar() {
           onClick={() => {
             void getCurrentWindow().close();
           }}
-          className="flex items-center justify-center w-12 h-full text-(--wb-text-secondary) hover:bg-red-600 hover:text-white transition-colors duration-100 focus-visible:outline-none"
+          className="flex items-center justify-center w-12 h-full text-(--wb-text-secondary) hover:bg-(--wb-caption-close-hover) hover:text-(--wb-error-fg) transition-colors duration-100 focus-visible:outline-none"
           aria-label="Close"
         >
           <DismissRegular className="text-base" />

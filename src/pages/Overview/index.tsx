@@ -8,6 +8,7 @@ import {
 } from "@fluentui/react-icons";
 import { useEffect, useMemo } from "react";
 import { Badge } from "../../components/ui/Badge";
+import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { PageHeader } from "../../components/ui/PageHeader";
 import { useSingbox } from "../../hooks/useSingbox";
@@ -51,7 +52,7 @@ export default function Overview() {
 
       <div className="flex flex-col gap-8">
         {/* Dashboard Hero Card - Clean & Minimal */}
-        <div className="rounded-2xl border border-(--wb-border-subtle) bg-(--wb-surface-layer) shadow-sm">
+        <div className="rounded-2xl border border-(--wb-border-subtle) bg-(--wb-surface-layer)">
           <div className="p-6 sm:p-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
             <div className="flex items-start sm:items-center gap-5 sm:gap-6">
               {/* Status Icon */}
@@ -106,36 +107,21 @@ export default function Overview() {
 
             {/* Action Button */}
             <div className="w-full sm:w-auto shrink-0 mt-2 sm:mt-0">
-              <button
-                disabled={isPending || !selectedProfileId}
+              {/* 走通用 Button：停用态、彩色底上的文字色、加载转圈都和其余
+                  按钮一致。加载中文字不换（不再显示 "Processing"），宽度不跳。 */}
+              <Button
+                variant={isRunning ? "danger" : "accent"}
+                size="lg"
+                icon={isRunning ? <StopRegular /> : <PlayRegular />}
+                loading={isPending}
+                disabled={!selectedProfileId}
                 onClick={() =>
                   void (isRunning ? stopService() : startService())
                 }
-                className={`
-                  flex items-center justify-center gap-2 w-full sm:w-auto px-8 py-3 rounded-xl text-sm font-semibold transition-all duration-200
-                  ${isPending || !selectedProfileId ? "opacity-50 cursor-not-allowed" : "hover:scale-[1.02] active:scale-[0.98]"}
-                  ${
-                    isRunning
-                      ? "bg-(--wb-error) text-white hover:bg-(--wb-error-hover)"
-                      : "bg-(--wb-accent) text-white hover:bg-(--wb-accent-hover)"
-                  }
-                `}
+                className="w-full sm:w-auto px-8 py-3 rounded-xl font-semibold transition-all duration-200 enabled:hover:scale-[1.02] enabled:active:scale-[0.98]"
               >
-                {isPending ? (
-                  <>
-                    <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />{" "}
-                    Processing
-                  </>
-                ) : isRunning ? (
-                  <>
-                    <StopRegular className="text-lg" /> Disconnect
-                  </>
-                ) : (
-                  <>
-                    <PlayRegular className="text-lg" /> Connect
-                  </>
-                )}
-              </button>
+                {isRunning ? "Disconnect" : "Connect"}
+              </Button>
             </div>
           </div>
         </div>
@@ -148,7 +134,7 @@ export default function Overview() {
             overview ? (
               <div className="flex flex-col gap-6">
                 <StatusCards />
-                <div className="bg-(--wb-surface-layer) rounded-(--wb-radius-md) border border-(--wb-border-subtle) p-4 shadow-sm">
+                <div className="bg-(--wb-surface-layer) rounded-(--wb-radius-md) border border-(--wb-border-subtle) p-4">
                   <TrafficChart />
                 </div>
               </div>

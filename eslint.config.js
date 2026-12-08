@@ -111,5 +111,38 @@ export default [
       ],
     },
   },
+  // ── 设计约定（见 src/styles/winui-tokens.css 开头）──────────────
+  // 窗口透明 + Mica，下面几类写法在这里会出问题，交给 lint 拦住，别再
+  // 靠一条按类名匹配的全局 CSS 覆盖（换组件库那条就悄悄失效了）。
+  // 确有例外时就地 `// eslint-disable-next-line no-restricted-syntax` 并写明原因。
+  {
+    files: ['src/**/*.tsx'],
+    ignores: ['src/**/*.test.tsx'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...designRule(
+          String.raw`(^|[\s"'\x60:])(shadow(-(2xs|xs|sm|md|lg|xl|2xl|\[[^\]]*\]|\([^)]*\)))?|drop-shadow(-[\w\[\]()-]+)?)(?=$|[\s"'\x60])`,
+          '不用外阴影（深浅主题都不用）：叠在 Mica 上会合成出光晕。用边框区分层次；内阴影 shadow-inner 可以。',
+        ),
+        ...designRule(
+          String.raw`(^|[^&\w])#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\w-])`,
+          '不写十六进制颜色：用 winui-tokens.css 里的变量（--wb-*），深浅主题各自取值。',
+        ),
+        ...designRule(
+          String.raw`(^|[\s"'\x60:])-?(bg|text|border(-[trblxyse])?|fill|stroke|ring|outline|from|via|to|divide|decoration|caret|accent)-(white|black|(slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3})(\x2f\d+)?(?=$|[\s"'\x60])`,
+          '不用 Tailwind 调色板颜色（text-white、red-600 …）：用 --wb-* 变量；彩色底上的文字用 --wb-accent-fg / --wb-error-fg。',
+        ),
+      ],
+    },
+  },
   prettier,
 ];
+
+/** 同一条正则同时查普通字符串（含 JSX 属性）和模板字符串里的片段。 */
+function designRule(pattern, message) {
+  return [
+    { selector: `Literal[value=/${pattern}/]`, message },
+    { selector: `TemplateElement[value.raw=/${pattern}/]`, message },
+  ];
+}

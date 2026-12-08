@@ -231,7 +231,7 @@ export default function Connections() {
           onCloseAll={closeAll}
         />
 
-        <div className="flex-1 min-h-0 rounded-xl border border-(--wb-border-subtle) bg-(--wb-surface-layer) shadow-sm overflow-hidden flex flex-col">
+        <div className="flex-1 min-h-0 rounded-xl border border-(--wb-border-subtle) bg-(--wb-surface-layer) overflow-hidden flex flex-col">
           {isReady && (
             <div className="animate-pop-in h-full w-full flex flex-col">
               <ConnectionTable

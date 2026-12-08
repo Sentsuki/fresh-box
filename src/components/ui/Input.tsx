@@ -29,14 +29,14 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
               "placeholder:text-(--wb-text-disabled)",
               leftIcon ? "pl-9 pr-3" : "px-3",
               error
-                ? "border-red-500/50 focus:border-red-500"
+                ? "border-(--wb-error-border) focus:border-(--wb-error)"
                 : "border-(--wb-border-default) focus:border-(--wb-accent) focus:ring-1 focus:ring-(--wb-accent)/20",
               className,
             )}
             {...props}
           />
         </div>
-        {error && <p className="text-xs text-red-500 mt-0.5">{error}</p>}
+        {error && <p className="text-xs text-(--wb-error) mt-0.5">{error}</p>}
       </div>
     );
   },

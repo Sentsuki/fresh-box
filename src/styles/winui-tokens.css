@@ -1,3 +1,22 @@
+/*
+ * 设计约定 —— 窗口是透明的（`transparent: true` + Mica），内容区底下直接是
+ * Mica，这决定了下面几条。改样式前先看一遍；lint（eslint.config.js 里的
+ * `no-restricted-syntax`）会拦住其中能机器检查的部分。
+ *
+ * 1. 保留 Mica：内容区不铺不透明底色。代价是 Chromium 在透明底上只能用灰度
+ *    抗锯齿，小字会比不透明窗口里虚一点 —— 这是有意接受的取舍。
+ * 2. 不用外阴影（shadow-sm 及以上、drop-shadow），深浅主题都不用。阴影是画在
+ *    元素框外的一圈半透明像素，叠在 Mica 上由 DWM 合成，暗色下是一圈发亮的
+ *    光晕（截图还截不到）。层次靠边框 + 底色区分。内阴影（shadow-inner）画在
+ *    框内，不受影响。
+ * 3. 颜色只用这里的变量，不写十六进制、不用 Tailwind 调色板（text-white、
+ *    red-600 …）。彩色底上的文字用对应的 *-fg 变量，深浅主题各自取值。
+ * 4. 填充色控件（accent / danger）停用时不用整体降不透明度：半透明的彩色底
+ *    叠在 Mica 上对比度很低，字会糊。改用禁用底色 + 禁用文字色（见 Button）。
+ * 5. 加载中不换按钮文字（"Saving..."），宽度一变会挤动旁边的元素；用
+ *    Button 的 `loading`，转圈占住图标的位置。
+ */
+
 :root {
   color-scheme: dark;
   /* Dark mode - let Mica show through */
@@ -43,6 +62,24 @@
   --wb-error-border: rgba(224, 82, 82, 0.3);
   /* Text color on accent-colored backgrounds */
   --wb-accent-fg: rgba(0, 0, 0, 0.85);
+  /* Text color on error-colored backgrounds（危险按钮、标题栏关闭按钮悬停） */
+  --wb-error-fg: #ffffff;
+
+  /* 标题栏关闭按钮悬停：Windows 原生标题栏的红，深浅主题相同 */
+  --wb-caption-close-hover: #c42b1c;
+
+  /* 对话框：遮罩、头部/底部的压暗条。深浅主题相同，.light 不覆盖 */
+  --wb-overlay: rgba(0, 0, 0, 0.5);
+  --wb-dialog-header-bg: rgba(0, 0, 0, 0.05);
+  --wb-dialog-footer-bg: rgba(0, 0, 0, 0.1);
+
+  /* 代码 / JSON 面板 */
+  --wb-code-bg: #1e1e1e;
+  --wb-code-fg: rgba(125, 211, 252, 0.9);
+
+  /* 流量图：下载 / 上传。蓝 + 橙，跑过色觉缺陷区分度校验 */
+  --wb-chart-download: #338ced;
+  --wb-chart-upload: #e76624;
 
   /* Log Levels — dark theme */
   --wb-log-panic: #ff459e;
@@ -114,6 +151,14 @@
   --wb-error-border: rgba(196, 43, 28, 0.25);
   /* Text color on accent-colored backgrounds */
   --wb-accent-fg: rgba(255, 255, 255, 0.95);
+
+  /* 代码 / JSON 面板 */
+  --wb-code-bg: #f7f7f7;
+  --wb-code-fg: #0f5a9e;
+
+  /* 流量图：下载 / 上传 */
+  --wb-chart-download: #005fb8;
+  --wb-chart-upload: #d35f1f;
 
   /* Log Levels — light theme */
   --wb-log-panic: #d3106d;

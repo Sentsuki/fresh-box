@@ -164,12 +164,15 @@ export default function Profiles() {
             >
               Cancel
             </Button>
+            {/* 文字固定、加载时只加转圈；没有图标格子可占，所以给个最小宽度
+                把「转圈 + Add」装下，按钮不会变宽去挤旁边的 Cancel。 */}
             <Button
               variant="accent"
+              className="min-w-20"
               onClick={() => void handleAddSubscription()}
-              disabled={pendingOperation}
+              loading={pendingOperation}
             >
-              {pendingOperation ? "Adding..." : "Add"}
+              Add
             </Button>
           </>
         }
@@ -285,7 +288,7 @@ function ProfileCard({
   return (
     <div
       className={[
-        "relative overflow-hidden flex flex-col p-4 rounded-(--wb-radius-md) border transition-all duration-200 shadow-sm",
+        "relative overflow-hidden flex flex-col p-4 rounded-(--wb-radius-md) border transition-all duration-200",
         selected
           ? "bg-(--wb-surface-selected) border-(--wb-accent) cursor-default"
           : "bg-(--wb-surface-layer) border-(--wb-border-subtle) hover:bg-(--wb-surface-hover) cursor-pointer",
@@ -297,7 +300,7 @@ function ProfileCard({
       )}
       <div className="flex items-start gap-3 mb-4">
         <div
-          className={`p-2 rounded-lg shrink-0 ${selected ? "bg-(--wb-accent) text-white" : "bg-(--wb-surface-base) text-(--wb-text-secondary)"}`}
+          className={`p-2 rounded-lg shrink-0 ${selected ? "bg-(--wb-accent) text-(--wb-accent-fg)" : "bg-(--wb-surface-base) text-(--wb-text-secondary)"}`}
         >
           <Icon className="text-xl" />
         </div>
@@ -407,7 +410,7 @@ function ProfileEditForm({
   };
 
   return (
-    <div className="flex flex-col gap-3 p-4 rounded-(--wb-radius-md) border border-(--wb-border-subtle) bg-(--wb-surface-layer) shadow-sm">
+    <div className="flex flex-col gap-3 p-4 rounded-(--wb-radius-md) border border-(--wb-border-subtle) bg-(--wb-surface-layer)">
       <Input
         label="Name"
         autoFocus

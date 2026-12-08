@@ -115,7 +115,7 @@ pub fn get_exe_dir() -> Result<PathBuf, CommandError> {
 /// 单测里的应用数据目录 —— 临时目录，整个测试二进制共用一个。
 ///
 /// 没有这个的话，凡是碰到 `profiles_dir()` 的测试（档案内容、配置合成）都会
-/// 写进用户真实的 `%LOCALAPPDATA%resh-box`，还会顺带触发一次 icacls。
+/// 写进用户真实的 `%LOCALAPPDATA%\fresh-box`，还会顺带触发一次 icacls。
 /// 这是唯一一处 `#[cfg(test)]` 的行为差异，就为了让下面那些函数可测。
 #[cfg(test)]
 fn test_app_data_root() -> PathBuf {

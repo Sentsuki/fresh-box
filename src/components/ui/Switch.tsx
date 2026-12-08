@@ -38,7 +38,7 @@ export function Switch({
       >
         <BaseSwitch.Thumb
           className={cn(
-            "pointer-events-none block h-3.5 w-3.5 rounded-full shadow-sm",
+            "pointer-events-none block h-3.5 w-3.5 rounded-full",
             "transition-transform duration-100",
             "translate-x-0.5 bg-(--wb-text-secondary)",
             "data-[checked]:translate-x-4 data-[checked]:bg-(--wb-accent-fg)",
