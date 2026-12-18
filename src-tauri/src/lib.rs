@@ -27,6 +27,9 @@ use tauri_plugin_autostart::MacosLauncher;
 /// normal one — checked in `setup()` to start hidden in the tray instead of
 /// showing the main window, mirroring the official client's
 /// `wasOpenedAtLogin()` (`loginItem.ts`) handling in `index.ts`.
+///
+/// `installer-hooks.nsh` writes the same argument when it enables autostart
+/// at the end of an install; keep them in sync.
 const AUTOSTART_ARG: &str = "--autostart";
 
 /// 进程入口：处理 `--export-bindings`，否则起整个应用，直到退出。
