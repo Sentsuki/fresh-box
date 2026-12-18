@@ -169,6 +169,12 @@
     RMDir /r "C:\ProgramData\sing-box-daemon"
   ${EndIf}
 
+  ; Output of the last elevated service command, written at runtime (see
+  ; `config::get_elevated_log_dir` on the Rust side), so the template's
+  ; file list doesn't know about it and `$INSTDIR` would be left behind.
+  ; Only administrators can write here, so a recursive delete is safe.
+  RMDir /r "$INSTDIR\elevated"
+
   ; %LOCALAPPDATA%\fresh-box (subscriptions/settings) is handled in
   ; NSIS_HOOK_POSTUNINSTALL below, not here: this hook runs *before* the
   ; template's CheckIfAppIsRunning, so the app may still be open and

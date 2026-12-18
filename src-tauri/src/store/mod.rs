@@ -10,8 +10,6 @@
 //     fresh-box.db          SQLite（WAL）：profiles / settings / meta
 //     profiles\<uuid>.json  配置内容，文件名与显示名彻底解耦
 //     log\  crash_reports\  不变
-//     elevated\             提权动作的输出，**当前用户只读**
-//                           （见 `config::get_elevated_log_dir`）
 //
 // 换来的：
 //   * 同名订阅覆盖在**结构上**不可能（`profiles.name` 的 UNIQUE 约束，H-03）
@@ -57,9 +55,13 @@ impl Store {
         let connection =
             Connection::open(&path).map_err(|e| CommandError::io("open fresh-box.db", e))?;
         schema::migrate(&connection)?;
-        Ok(Self {
+        let store = Self {
             connection: Arc::new(Mutex::new(connection)),
-        })
+        };
+        if let Err(e) = settings::adopt_legacy_clash_mode(&store) {
+            tracing::warn!(error = ?e, "failed to carry over the remembered clash mode");
+        }
+        Ok(store)
     }
 
     #[cfg(test)]

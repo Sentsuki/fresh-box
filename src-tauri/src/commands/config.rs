@@ -525,12 +525,15 @@ async fn fetch_and_store(
         .await?;
 
     if changed {
-        reload_if_selected_and_running(singbox, store, id).await;
+        reload_if_running(singbox, store, id).await;
     }
     Ok(changed)
 }
 
-/// 内容变了、而且变的正好是当前选中并且正在跑的那份 —— 就地重载。
+/// 内容变了、而且变的正好是正在跑的那份 —— 就地重载。
+///
+/// 看的是**正在跑**的那份，不是选中的那份：两者可能不一致（见
+/// `settings::RunningProfile`），照选中的判断会把用户没在用的配置重载上去。
 ///
 /// 这条策略必须住在后端：以前它只写在前端的 `useConfigs.updateSubscription`
 /// 里，于是后台自动更新命中正在跑的配置时，新内容进了磁盘、隧道里跑的还是旧
@@ -540,17 +543,12 @@ async fn fetch_and_store(
 ///
 /// 失败只记日志：订阅本身已经更新成功了，重载不上是另一回事（daemon 正忙、
 /// 新配置在合并了 override 之后不合法……），不该让「更新订阅」整个报错。
-async fn reload_if_selected_and_running(
+async fn reload_if_running(
     singbox: &crate::services::singbox::SingboxState,
     store: &Store,
     id: &str,
 ) {
-    let selected = settings::selected_profile(store).ok().flatten();
-    if selected.as_deref() != Some(id) {
-        return;
-    }
-
-    if !crate::services::singbox::get_daemon_state(singbox).running() {
+    if crate::services::singbox::running_profile_id(singbox, store).as_deref() != Some(id) {
         return;
     }
 
@@ -634,10 +632,19 @@ pub async fn rename_profile(
 #[specta::specta]
 pub async fn delete_profile(
     store: State<'_, Store>,
+    singbox: State<'_, crate::services::singbox::SingboxState>,
     id: String,
 ) -> Result<Vec<profiles::Profile>, CommandError> {
+    let singbox = singbox.inner().clone();
     store
         .run_blocking(move |store| {
+            if crate::services::singbox::running_profile_id(&singbox, store).as_deref()
+                == Some(id.as_str())
+            {
+                return Err(CommandError::validation(
+                    "This profile is running. Stop sing-box or switch to another profile first.",
+                ));
+            }
             profiles::delete(store, &id)?;
             // 删掉的正好是当前选中的，就把选中清空，免得留一个悬空 id。
             if settings::selected_profile(store)?.as_deref() == Some(id.as_str()) {

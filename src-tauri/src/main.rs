@@ -64,6 +64,7 @@ fn main() {
         Ok(store) => store,
         Err(e) => {
             tracing::error!(error = %e, "failed to open the fresh-box database");
+            logger::show_startup_error("Its database could not be opened.", &e);
             std::process::exit(1);
         }
     };
@@ -91,34 +92,19 @@ fn main() {
         .setup(|app| {
             tray::setup_system_tray(app)?;
 
-            let window = app.get_webview_window("main").unwrap();
-
-            // Restore the last saved position/size/maximized state before
-            // the window is ever shown — it's created with `"visible":
-            // false` in tauri.conf.json specifically so this can't be seen
-            // jumping from the default bounds to the restored ones.
-            //
-            // 建窗过程中产生的 Resized/Moved 事件带的是默认尺寸，挡住它们，
-            // 否则可能抢在 `restore` 前面把存储里的尺寸冲成默认值。
-            {
-                let _persist_guard = window_state::suspend_persist();
-                window_state::restore(&window);
-            }
-
-            #[cfg(target_os = "windows")]
-            {
-                use window_vibrancy::apply_mica;
-                let _ = apply_mica(&window, None);
-            }
-            app_icon::apply_to_window(&window.as_ref().window());
-
             // A launch registered via `enable_autostart` (see
-            // `commands::app`) passes `AUTOSTART_ARG` — start hidden in the
-            // tray in that case rather than popping the main window up
-            // unasked-for on every login, mirroring the official client's
+            // `commands::app`) passes `AUTOSTART_ARG` — start in the tray in
+            // that case rather than popping the main window up unasked-for on
+            // every login, mirroring the official client's
             // `wasOpenedAtLogin()` handling.
-            if !std::env::args().any(|arg| arg == AUTOSTART_ARG) {
-                let _ = window.show();
+            //
+            // 那时连窗口都**不建**（`tauri.conf.json` 里是 `"create": false`），
+            // 和关窗后的状态一样：隐藏的窗口照样带着一整个 WebView2，前端也照样
+            // 订阅所有流。要用时由 `show_or_create_main_window` 建。
+            if std::env::args().any(|arg| arg == AUTOSTART_ARG) {
+                window_utils::set_keep_alive(true);
+            } else {
+                window_utils::create_main_window(app.handle())?;
             }
 
             let state = app.state::<SingboxState>();
@@ -228,6 +214,7 @@ fn main() {
         .build(tauri::generate_context!())
         .unwrap_or_else(|err| {
             tracing::error!(error = %err, "failed to build fresh-box");
+            logger::show_startup_error("The app window system could not be set up.", &err);
             std::process::exit(1);
         })
         .run(|_app, event| {

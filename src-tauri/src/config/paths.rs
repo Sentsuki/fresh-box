@@ -1,9 +1,13 @@
 use crate::errors::CommandError;
 use std::fs;
-use std::os::windows::fs::MetadataExt;
-use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::PathBuf;
+// ACL 加固那一套单测里不编译，见 `ACL_MARKER_FILE`。
+#[cfg(not(test))]
+use std::{
+    os::windows::{fs::MetadataExt, process::CommandExt},
+    path::Path,
+    process::Command,
+};
 
 /// Marks that `harden_directory_acl` has already run for this directory —
 /// see `get_app_data_root`.
@@ -16,13 +20,16 @@ const ACL_MARKER_FILE: &str = ".access-control";
 /// `CREATE_NO_WINDOW` — same reasoning as `daemon::install`: spawning a
 /// console-subsystem binary from our GUI-subsystem process would otherwise
 /// flash a console window on screen for as long as it runs.
+#[cfg(not(test))]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 /// `FILE_ATTRIBUTE_REPARSE_POINT` — set on both symlinks and directory
 /// junctions.
+#[cfg(not(test))]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
 
 /// Whether `path` is itself a symlink or junction, without following it.
+#[cfg(not(test))]
 fn is_reparse_point(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .map(|m| m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0)
@@ -44,12 +51,6 @@ fn is_reparse_point(path: &Path) -> bool {
 /// correctly.
 #[cfg(not(test))]
 fn harden_directory_acl(dir: &Path) -> Result<(), CommandError> {
-    set_directory_acl(dir, "(OI)(CI)F")
-}
-
-/// `harden_directory_acl` 的通用版：当前用户拿到 `user_rights`，SYSTEM 与
-/// Administrators 永远是完全控制。
-fn set_directory_acl(dir: &Path, user_rights: &str) -> Result<(), CommandError> {
     let username = std::env::var("USERNAME").unwrap_or_default();
     if username.is_empty() {
         // Can't determine the current account to grant access to — skip
@@ -69,7 +70,7 @@ fn set_directory_acl(dir: &Path, user_rights: &str) -> Result<(), CommandError> 
         .arg(dir)
         .arg("/inheritance:r")
         .arg("/grant:r")
-        .arg(format!("{account}:{user_rights}"))
+        .arg(format!("{account}:(OI)(CI)F"))
         // SYSTEM — needed for the sing-box-daemon Windows service (which
         // runs as SYSTEM) and any OS-level maintenance.
         .arg("SYSTEM:(OI)(CI)F")
@@ -83,7 +84,7 @@ fn set_directory_acl(dir: &Path, user_rights: &str) -> Result<(), CommandError> 
 
     if !output.status.success() {
         return Err(CommandError::invalid_state(
-            "set_directory_acl",
+            "harden_directory_acl",
             format!(
                 "icacls exited with {}: {}",
                 output.status,
@@ -192,38 +193,19 @@ pub fn get_log_dir() -> Result<PathBuf, CommandError> {
     Ok(dir)
 }
 
-/// 提权动作的输出目录 —— **当前用户只有读权限，写入只有管理员和 SYSTEM**。
+/// 提权动作的输出目录 —— 安装目录下，**只有管理员和 SYSTEM 能写**。
 ///
-/// 这不是洁癖（审计项 L-15）。日志是被提权到管理员的 PowerShell 用 `*>` 写出
-/// 来的，而路径是我们这个**未提权**进程挑的。路径若落在同用户可写的目录里
-/// （原先是 `%TEMP%`），另一个同用户进程可以抢在写入前把它做成指向别处的
-/// 符号链接 —— 那次管理员写入就落到了它选的位置。这是一条完整的
-/// 用户 → 管理员 提权链，而且和文件名猜不猜得中无关：攻击者只要盯着目录等
-/// 文件出现之前那一瞬。把目录收成用户不可写，就没有抢跑的余地。
+/// 这不是洁癖（审计项 L-15）。日志由提权到管理员的 PowerShell 写出，而路径是我们
+/// 这个**未提权**进程挑的。路径上只要有一级目录是当前用户能改的，另一个同用户
+/// 进程就能抢先把它换成指向别处的 junction，让那次管理员写入落到它选的位置 ——
+/// 一条完整的 用户 → 管理员 提权链。`%LOCALAPPDATA%` 下面因此怎么加固都不够：
+/// 单独收紧某个子目录的 ACL，拦不住它的父目录把它整个改名换掉。
 ///
-/// 代价是我们（未提权）删不掉自己读完的日志，所以清理交给下一次提权动作
-/// 本身 —— 见 `daemon::install::run_elevated`。
+/// 安装目录没有这个问题：它在 Program Files 里，普通用户连上级目录都改不动。而且
+/// 提权动作要跑的 daemon 就在同一棵树里，这里要是能被改，那个 exe 早就能被换掉
+/// 了 —— 所以写在这里不会比提权本身多信任任何东西（开发构建也一样）。
+///
+/// 目录由提权脚本自己创建（我们没有写权限），卸载时由 `installer-hooks.nsh` 删掉。
 pub fn get_elevated_log_dir() -> Result<PathBuf, CommandError> {
-    let dir = get_app_data_root()?.join("elevated");
-    if !dir.exists() {
-        fs::create_dir_all(&dir)
-            .map_err(|e| CommandError::resource_not_found("elevated log directory", e))?;
-    }
-    if is_reparse_point(&dir) {
-        return Err(CommandError::invalid_state(
-            "elevated log directory",
-            format!("{} is a symlink or junction", dir.display()),
-        ));
-    }
-
-    // 标记文件放在**父目录**（那里我们写得进去）—— 目录本身收紧之后，我们
-    // 就没法在里面留任何东西了。
-    let marker = get_app_data_root()?.join(".elevated-access-control");
-    if !marker.exists() {
-        // 这里和 `get_app_data_root` 的 best-effort 不同：ACL 上不去就等于
-        // 上面那条提权链还开着，所以直接失败，由调用方决定退回「不写日志」。
-        set_directory_acl(&dir, "(OI)(CI)RX")?;
-        let _ = fs::write(&marker, b"");
-    }
-    Ok(dir)
+    Ok(get_exe_dir()?.join("elevated"))
 }

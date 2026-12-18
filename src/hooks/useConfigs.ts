@@ -134,12 +134,17 @@ export function useConfigs() {
 
   const selectConfig = useCallback(
     async (cfg: ProfileEntry) => {
-      const settings = useSettingsStore.getState();
-      const singbox = useSingboxStore.getState();
+      await useSettingsStore.getState().setSelectedProfile(cfg.id);
 
-      await settings.setSelectedProfile(cfg.id);
+      const { isRunning, pendingOperation, connectionPhase } =
+        useSingboxStore.getState();
+      // 托盘发起的启动没有 `pendingOperation`，只能从相位看出来。
+      const isStarting =
+        connectionPhase.phase === "connected" &&
+        connectionPhase.status.state === "starting";
 
-      if (singbox.isRunning) {
+      // 有启动在途时 `startService` 自己会接着换成最新选中的这份。
+      if ((isRunning || isStarting) && !pendingOperation) {
         // 直接再 start 一次 —— daemon 的 `StartService` 就是
         // `StartOrReloadService`，在同一把锁下原子换配置。以前这里要
         // stop→start 两次 RPC，中间隧道完全断开（审计项 H-02）。
@@ -268,7 +273,7 @@ export function useConfigs() {
   const renameConfig = useCallback(
     async (id: string, newName: string) => {
       const config = useConfigStore.getState();
-      if (config.pendingOperation) return;
+      if (config.pendingOperation) return false;
 
       const current = config.profiles.find((p) => p.id === id);
       const duplicate = config.profiles.some(
@@ -276,10 +281,10 @@ export function useConfigs() {
       );
       if (duplicate) {
         toastError("A config with this name already exists");
-        return;
+        return false;
       }
 
-      await run("Error renaming config", async () => {
+      return run("Error renaming config", async () => {
         const profiles = await renameProfileCmd(id, newName);
         await applyProfiles(profiles, id);
         toastSuccess(`Renamed ${current?.name ?? id} to ${newName}`);
@@ -294,24 +299,14 @@ export function useConfigs() {
       if (config.pendingOperation) return;
 
       const cfg = config.profiles.find((p) => p.id === id);
-      const settings = useSettingsStore.getState();
-      if (
-        cfg?.id === settings.settings.profiles.selected_profile_id &&
-        useSingboxStore.getState().isRunning
-      ) {
-        toastError(
-          "Cannot delete active configuration. Stop the service first.",
-        );
-        return;
-      }
-
+      // 正在跑的那份不让删 —— 由后端判断：跑着的不一定是选中的。
       await run("Error deleting config", async () => {
         const profiles = await deleteProfileCmd(id);
         await applyProfiles(profiles);
         toastSuccess(`Deleted config: ${cfg?.name ?? id}`);
       });
     },
-    [run, toastError, toastSuccess],
+    [run, toastSuccess],
   );
 
   const openConfigFile = useCallback(

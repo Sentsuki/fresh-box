@@ -28,26 +28,107 @@ pub const KEY_BEHAVIOR: &str = "behavior";
 /// 读的是 `profiles` 区里的字段，两边各写各的谁也看不见谁。
 pub const KEY_PROFILES: &str = "profiles";
 
-/// 上次生效的 Clash 模式（rule / global / direct）。
+/// 各档案上次生效的 Clash 模式（rule / global / direct）。`key` 是档案 id ——
+/// 有哪些模式、默认是哪个都由那一份配置决定，共用一个值会在切换配置时把模式
+/// 带到别的档案去。删档案时这一行跟着删（`profiles::delete`）。
 ///
-/// 由 `services::resident` 的 `SubscribeClashMode` 订阅写入，启动合成配置时
-/// 回填成 `clash_api.default_mode` —— 用户选的模式因此能跨重启保留，而 daemon
-/// 仍是运行期唯一的真相源（审计项 M-09）。
-const KEY_CLASH_MODE: &str = "clashMode";
+/// 由 `services::resident` 的 `SubscribeClashMode` 订阅经 `remember_clash_mode`
+/// 写入，启动合成配置时回填成 `clash_api.default_mode` —— 用户选的模式因此能跨
+/// 重启保留，而 daemon 仍是运行期唯一的真相源（审计项 M-09）。
+pub const SCOPE_CLASH_MODE: &str = "clashMode";
+
+/// 按档案分开记之前，那个全局共用的模式所在的键 —— 只有
+/// `adopt_legacy_clash_mode` 还认得它。
+const LEGACY_KEY_CLASH_MODE: &str = "clashMode";
+
+/// 最近一次交给 daemon 的是哪份档案（`RunningProfile`）。
+const KEY_RUNNING_PROFILE: &str = "runningProfile";
 
 /// 各档案的期望出口（`config::exit_expect`）。`key` 是档案 id —— 组名和节点名
 /// 都只在那一份配置里有意义，删档案时这一行跟着删（`profiles::delete`）。
 pub const SCOPE_EXIT_EXPECT: &str = "exitExpect";
 
-pub fn last_clash_mode(store: &Store) -> Option<String> {
-    get_or_default::<Option<String>>(store, SCOPE_APP, KEY_CLASH_MODE)
+/// 最近一次交给 daemon 启动的档案。
+///
+/// 和「选中的档案」是两回事：选中只是界面上的指向，重载失败、或者启动途中又点了
+/// 别的档案时，两者就不一致。只在实例确实在跑时才有意义，所以读它要走
+/// `services::singbox::running_profile_id`，停止时也不必清。
+///
+/// 存库而不是放内存：fresh-box 意外退出后再起来，daemon 里的实例可能还在跑。
+#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
+pub struct RunningProfile {
+    pub id: String,
+    /// 没有记录时它会用的模式，见 `remember_clash_mode`。
+    pub base_mode: String,
+}
+
+pub fn running_profile(store: &Store) -> Option<RunningProfile> {
+    get_or_default(store, SCOPE_APP, KEY_RUNNING_PROFILE)
+        .ok()
+        .flatten()
+}
+
+pub fn set_running_profile(store: &Store, running: &RunningProfile) -> Result<(), CommandError> {
+    set(store, SCOPE_APP, KEY_RUNNING_PROFILE, &Some(running))
+}
+
+pub fn last_clash_mode(store: &Store, profile_id: &str) -> Option<String> {
+    get_or_default::<Option<String>>(store, SCOPE_CLASH_MODE, profile_id)
         .ok()
         .flatten()
         .filter(|value| !value.is_empty())
 }
 
-pub fn set_last_clash_mode(store: &Store, mode: &str) -> Result<(), CommandError> {
-    set(store, SCOPE_APP, KEY_CLASH_MODE, &Some(mode))
+fn set_last_clash_mode(store: &Store, profile_id: &str, mode: &str) -> Result<(), CommandError> {
+    set(store, SCOPE_CLASH_MODE, profile_id, &Some(mode))
+}
+
+/// 记下 daemon 报告的模式，归到正在跑的那份档案名下。
+///
+/// 还没有记录、而模式就是配置自己的默认值时不记：用户没选过，记下来反而会把
+/// 默认值钉死，以后订阅改了 `default_mode` 也不生效。
+pub fn remember_clash_mode(store: &Store, mode: &str) -> Result<(), CommandError> {
+    let running = match running_profile(store) {
+        Some(running) => running,
+        None => match selected_profile(store)? {
+            Some(id) => RunningProfile {
+                id,
+                base_mode: String::new(),
+            },
+            None => return Ok(()),
+        },
+    };
+    if last_clash_mode(store, &running.id).is_none()
+        && mode.eq_ignore_ascii_case(&running.base_mode)
+    {
+        return Ok(());
+    }
+    set_last_clash_mode(store, &running.id, mode)
+}
+
+/// 把以前那个全局共用的模式归到当前选中的档案名下，然后删掉旧的那行。
+///
+/// 不接过来的话，更新之后第一次启动会悄悄从 Global / Direct 变回 Rule —— 流量
+/// 走向变了而用户什么都没做。
+pub fn adopt_legacy_clash_mode(store: &Store) -> Result<(), CommandError> {
+    let legacy: Option<String> = get_or_default(store, SCOPE_APP, LEGACY_KEY_CLASH_MODE)?;
+    let Some(mode) = legacy.filter(|value| !value.is_empty()) else {
+        return Ok(());
+    };
+    if let Some(id) = selected_profile(store)?
+        && last_clash_mode(store, &id).is_none()
+    {
+        set_last_clash_mode(store, &id, &mode)?;
+    }
+    store.with(|connection| {
+        connection
+            .execute(
+                "DELETE FROM settings WHERE scope = ?1 AND key = ?2",
+                params![SCOPE_APP, LEGACY_KEY_CLASH_MODE],
+            )
+            .map_err(|e| CommandError::io("drop the legacy clash mode", e))?;
+        Ok(())
+    })
 }
 
 /// 读一个区，没有或解析失败就返回默认值。
@@ -302,6 +383,63 @@ mod tests {
 
     /// 选中的档案 id 必须和前端读的是同一个键 —— 曾经不是（后端另开了一个
     /// `selectedProfile` 键，前端读 `profiles` 区），两边各写各的。
+    fn run(store: &Store, id: &str, base_mode: &str) {
+        let running = RunningProfile {
+            id: id.into(),
+            base_mode: base_mode.into(),
+        };
+        set_running_profile(store, &running).unwrap();
+    }
+
+    #[test]
+    fn each_profile_remembers_its_own_clash_mode() {
+        let store = Store::open_in_memory().unwrap();
+        run(&store, "a", "Rule");
+        remember_clash_mode(&store, "Global").unwrap();
+        run(&store, "b", "Rule");
+        remember_clash_mode(&store, "Direct").unwrap();
+
+        assert_eq!(last_clash_mode(&store, "a").as_deref(), Some("Global"));
+        assert_eq!(last_clash_mode(&store, "b").as_deref(), Some("Direct"));
+    }
+
+    #[test]
+    fn the_profiles_own_default_is_not_pinned_until_the_user_picks_a_mode() {
+        let store = Store::open_in_memory().unwrap();
+        run(&store, "a", "Rule");
+        remember_clash_mode(&store, "rule").unwrap();
+        assert_eq!(last_clash_mode(&store, "a"), None);
+
+        // 切走再切回来就是用户选的了，得记住。
+        remember_clash_mode(&store, "Global").unwrap();
+        remember_clash_mode(&store, "Rule").unwrap();
+        assert_eq!(last_clash_mode(&store, "a").as_deref(), Some("Rule"));
+    }
+
+    #[test]
+    fn an_unknown_running_profile_falls_back_to_the_selected_one() {
+        let store = Store::open_in_memory().unwrap();
+        remember_clash_mode(&store, "Global").unwrap();
+        set_selected_profile(&store, Some("a")).unwrap();
+        remember_clash_mode(&store, "Global").unwrap();
+        assert_eq!(last_clash_mode(&store, "a").as_deref(), Some("Global"));
+    }
+
+    #[test]
+    fn the_old_shared_clash_mode_moves_to_the_selected_profile() {
+        let store = Store::open_in_memory().unwrap();
+        set(&store, SCOPE_APP, LEGACY_KEY_CLASH_MODE, &Some("Global")).unwrap();
+        set_selected_profile(&store, Some("a")).unwrap();
+
+        adopt_legacy_clash_mode(&store).unwrap();
+        assert_eq!(last_clash_mode(&store, "a").as_deref(), Some("Global"));
+
+        // 只搬一次：旧的那行已经没了，之后选中别的档案不会再被套上。
+        set_selected_profile(&store, Some("b")).unwrap();
+        adopt_legacy_clash_mode(&store).unwrap();
+        assert_eq!(last_clash_mode(&store, "b"), None);
+    }
+
     #[test]
     fn selected_profile_lives_in_the_profiles_section() {
         let store = Store::open_in_memory().expect("store");

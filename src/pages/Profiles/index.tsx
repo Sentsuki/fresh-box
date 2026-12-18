@@ -42,6 +42,9 @@ export default function Profiles() {
   const [isAddSubOpen, setIsAddSubOpen] = useState(false);
   const [newSubUrl, setNewSubUrl] = useState("");
   const [urlError, setUrlError] = useState("");
+  // 和开关分开存：关闭动画期间弹窗里还得有名字可显示。
+  const [deleteTarget, setDeleteTarget] = useState<ProfileEntry | null>(null);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
 
   const {
     initializeConfigs,
@@ -76,7 +79,8 @@ export default function Profiles() {
       setUrlError("Please enter a valid URL");
       return;
     }
-    await addSubscription(newSubUrl);
+    // 没加上就留着弹窗和地址，让用户改了再试。
+    if (!(await addSubscription(newSubUrl))) return;
     setIsAddSubOpen(false);
     setNewSubUrl("");
     setUrlError("");
@@ -85,14 +89,17 @@ export default function Profiles() {
   /**
    * 名字和地址分两条命令存，只发真正改了的那条。
    *
-   * 返回 `false` = 新地址没存上（抓不下来或内容不合法），表单要留着让用户改。
+   * 返回 `false` = 没存上（重名、新地址抓不下来或内容不合法），表单要留着让
+   * 用户改。
    */
   async function saveEdits(
     profile: ProfileEntry,
     name: string,
     url: string | null,
   ): Promise<boolean> {
-    if (name && name !== profile.name) await renameConfig(profile.id, name);
+    if (name && name !== profile.name) {
+      if (!(await renameConfig(profile.id, name))) return false;
+    }
     if (url && url !== profile.url) return editSubscription(profile.id, url);
     return true;
   }
@@ -104,7 +111,10 @@ export default function Profiles() {
       selected={selectedProfileId === profile.id}
       onSelect={() => void selectConfig(profile)}
       onOpen={() => void openConfigFile(profile.id)}
-      onDelete={() => void deleteConfig(profile.id)}
+      onDelete={() => {
+        setDeleteTarget(profile);
+        setIsDeleteOpen(true);
+      }}
       onExport={() => void exportProfileFile(profile.id, profile.name)}
       onSave={(name, url) => saveEdits(profile, name, url)}
       onUpdate={() => updateSubscription(profile.id)}
@@ -201,6 +211,38 @@ export default function Profiles() {
             }}
           />
         </div>
+      </Dialog>
+
+      <Dialog
+        isOpen={isDeleteOpen}
+        onClose={() => setIsDeleteOpen(false)}
+        title="Delete Profile"
+        icon={<DeleteRegular />}
+        description={
+          deleteTarget?.url
+            ? "This removes the subscription and its downloaded config."
+            : "This removes fresh-box's copy of the config. The file you imported it from is not touched."
+        }
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setIsDeleteOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setIsDeleteOpen(false);
+                if (deleteTarget) void deleteConfig(deleteTarget.id);
+              }}
+            >
+              Delete
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm font-semibold break-all text-(--wb-text-primary)">
+          {deleteTarget?.name}
+        </p>
       </Dialog>
 
       <div className="flex flex-col gap-8">

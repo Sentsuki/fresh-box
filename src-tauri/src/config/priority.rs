@@ -280,7 +280,7 @@ pub fn apply_clash_api_config(
             )
         })?;
 
-    // `default_mode` 只在确实知道用户上次选了什么时才写。
+    // 用户在这份档案上选过模式就写那个，没选过就保留档案自己的 `default_mode`。
     //
     // 以前这里无条件写死 `"Rule"`，于是用户切到 Global、重启一次就被打回 Rule
     // （审计项 M-09）。当前模式由 `SubscribeClashMode` 推送并存进 `settings`
@@ -291,7 +291,14 @@ pub fn apply_clash_api_config(
         "external_controller".to_string(),
         Value::String(String::new()),
     );
-    if let Some(mode) = default_mode.filter(|m| !m.is_empty()) {
+    let own_default = experimental
+        .get("clash_api")
+        .and_then(|clash_api| clash_api.get("default_mode"))
+        .and_then(Value::as_str);
+    if let Some(mode) = default_mode
+        .filter(|m| !m.is_empty())
+        .or(own_default.filter(|m| !m.is_empty()))
+    {
         clash_api.insert("default_mode".to_string(), Value::String(mode.to_string()));
     }
     experimental.insert("clash_api".to_string(), Value::Object(clash_api));
@@ -354,6 +361,28 @@ mod tests {
         assert_eq!(
             config["experimental"]["clash_api"]["default_mode"],
             "global"
+        );
+    }
+
+    #[test]
+    fn the_profiles_own_default_mode_survives_until_the_user_picks_one() {
+        let profile = json!({ "experimental": { "clash_api": {
+            "external_controller": "0.0.0.0:9090",
+            "default_mode": "Global",
+        } } });
+
+        let mut config = profile.clone();
+        apply_clash_api_config(&mut config, None).unwrap();
+        let clash_api = &config["experimental"]["clash_api"];
+        assert_eq!(clash_api["default_mode"], "Global");
+        // 只留这一个键，HTTP 端口照样不开。
+        assert_eq!(clash_api["external_controller"], "");
+
+        let mut config = profile;
+        apply_clash_api_config(&mut config, Some("Direct")).unwrap();
+        assert_eq!(
+            config["experimental"]["clash_api"]["default_mode"],
+            "Direct"
         );
     }
 

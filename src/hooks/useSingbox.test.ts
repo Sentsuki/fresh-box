@@ -85,6 +85,30 @@ describe("startService", () => {
     expect(toasts.info).toContain("Reloading sing-box…");
   });
 
+  it("启动途中又选了别的配置，启动完接着换过去", async () => {
+    startSingbox.mockImplementationOnce(async () => {
+      selectProfile("profile-2");
+      return null;
+    });
+    const { result } = renderHook(() => useSingbox());
+    await act(() => result.current.startService());
+
+    expect(startSingbox.mock.calls).toEqual([["profile-1"], ["profile-2"]]);
+    expect(useSingboxStore.getState().pendingOperation).toBe(false);
+  });
+
+  it("先选的那份起不来，也照样换成后选的", async () => {
+    startSingbox.mockImplementationOnce(async () => {
+      selectProfile("profile-2");
+      throw new Error("config invalid");
+    });
+    const { result } = renderHook(() => useSingbox());
+    await act(() => result.current.startService());
+
+    expect(startSingbox).toHaveBeenLastCalledWith("profile-2");
+    expect(toasts.error).toHaveLength(1);
+  });
+
   it("有操作在途时不并发", async () => {
     useSingboxStore.setState({ pendingOperation: true });
     const { result } = renderHook(() => useSingbox());

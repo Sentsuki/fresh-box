@@ -11,6 +11,14 @@ import { currentConnections } from "./connectionsStream";
  * 没有额外的流，也没有「先触发再订阅」的竞态。
  */
 
+/**
+ * 测速失败（节点不通）的结果。
+ *
+ * 上游测失败时是**删掉**这个节点的历史，推过来的 `urlTestDelay` 是 0 —— 不是
+ * 「0 毫秒」。
+ */
+export const DELAY_FAILED = -1;
+
 /** 测速等待上限。到点还没结果就当超时，和以前的默认值一致。 */
 const DELAY_TEST_TIMEOUT_MS = 5_000;
 
@@ -69,7 +77,8 @@ function awaitDelays(
         if (node in results) continue;
         const item = findItem(groups, node);
         if (item && item.urlTestTime !== baseline.get(node)) {
-          results[node] = item.urlTestDelay;
+          results[node] =
+            item.urlTestDelay > 0 ? item.urlTestDelay : DELAY_FAILED;
         }
       }
       if (Object.keys(results).length === nodes.length) {
@@ -101,8 +110,8 @@ export async function awaitNodeDelay(tag: string): Promise<number> {
 
 /**
  * 测整组：触发的是组的 tag（daemon 会并发测组内所有节点），而不是逐个节点。
- * 超时时没测出来的节点不在结果里，调用方按「超时」填 -1 —— 整组里有一两个
- * 节点不可达是常态。
+ * 测失败的节点是 `DELAY_FAILED`；等到超时都没出结果的不在结果里，调用方
+ * 同样当失败 —— 整组里有一两个节点不可达是常态。
  */
 export function awaitGroupDelays(
   groupTag: string,
