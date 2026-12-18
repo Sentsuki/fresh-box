@@ -26,12 +26,12 @@ pub fn get_daemon_state(state: State<'_, SingboxState>) -> ConnectionPhase {
     crate::services::singbox::get_daemon_state(state.inner())
 }
 
-/// Thin wrapper — see [`crate::services::singbox::retry_connection`] for
+/// Thin wrapper — see [`crate::services::singbox::retry_connection_visibly`] for
 /// why/when to call this.
 #[tauri::command]
 #[specta::specta]
 pub fn retry_daemon_connection(state: State<'_, SingboxState>) {
-    crate::services::singbox::retry_connection(state.inner());
+    crate::services::singbox::retry_connection_visibly(state.inner());
 }
 
 /// `true` once `sing-box-daemon` is registered as a Windows service —
@@ -59,20 +59,23 @@ pub async fn install_daemon_service(state: State<'_, SingboxState>) -> Result<()
     tokio::task::spawn_blocking(crate::daemon::install::install_service)
         .await
         .map_err(|e| CommandError::io("install daemon service", e))??;
-    crate::services::singbox::retry_connection(state.inner());
+    crate::services::singbox::retry_connection_visibly(state.inner());
     Ok(())
 }
 
-/// Unregisters the `sing-box-daemon` Windows service. Stops our own
-/// connection first so we're not holding a worker/pipe open to a service
-/// that's about to disappear.
+/// Unregisters the `sing-box-daemon` Windows service.
+///
+/// 卸载之前**不**先断开、也不先停 sing-box：用户可能在 UAC 上点「否」，那时
+/// 什么都不该变。上游的 `service uninstall` 自己会先停服务再删除，实例跟着
+/// 停；状态流随之断开，reconciliation loop 收走连接并落到 `NotInstalled`。
 #[tauri::command]
 #[specta::specta]
 pub async fn uninstall_daemon_service(state: State<'_, SingboxState>) -> Result<(), CommandError> {
-    crate::services::singbox::cleanup_process(state.inner()).await;
     tokio::task::spawn_blocking(crate::daemon::install::uninstall_service)
         .await
-        .map_err(|e| CommandError::io("uninstall daemon service", e))?
+        .map_err(|e| CommandError::io("uninstall daemon service", e))??;
+    crate::services::singbox::retry_connection_visibly(state.inner());
+    Ok(())
 }
 
 /// Lighter repair action for when the service is installed but the daemon
@@ -85,7 +88,7 @@ pub async fn repair_daemon_service(state: State<'_, SingboxState>) -> Result<(),
     tokio::task::spawn_blocking(crate::daemon::install::start_service)
         .await
         .map_err(|e| CommandError::io("repair daemon service", e))??;
-    crate::services::singbox::retry_connection(state.inner());
+    crate::services::singbox::retry_connection_visibly(state.inner());
     Ok(())
 }
 
@@ -93,8 +96,5 @@ pub async fn repair_daemon_service(state: State<'_, SingboxState>) -> Result<(),
 #[tauri::command]
 #[specta::specta]
 pub async fn take_over_daemon(state: State<'_, SingboxState>) -> Result<(), CommandError> {
-    let connection = crate::services::singbox::get_connection(state.inner()).await?;
-    connection.take_over_service().await?;
-    crate::services::singbox::retry_connection(state.inner());
-    Ok(())
+    crate::services::singbox::take_over(state.inner()).await
 }

@@ -87,8 +87,9 @@ fn to_singbox_status(status: &ServiceStatus) -> SingboxStatus {
 #[derive(Clone, Debug, PartialEq, serde::Serialize, specta::Type)]
 #[serde(tag = "phase", rename_all = "kebab-case")]
 pub enum ConnectionPhase {
-    /// Establishing (or re-establishing) the connection — also the phase
-    /// while backed off waiting to retry after a failure.
+    /// Establishing (or re-establishing) the connection. Background
+    /// retries after a failure keep showing that failure instead — see
+    /// `should_announce_connecting`.
     Connecting,
     /// Connected and owning (or nobody yet owns) the daemon's working
     /// directory. `status` is the actual sing-box instance state.
@@ -139,6 +140,9 @@ pub struct SingboxState {
     /// service, ...) cut a backoff sleep short instead of waiting it out —
     /// mirrors the official client's `DaemonState.retryConnection()`.
     retry: Arc<Notify>,
+    /// 下一次连接尝试是用户点出来的，该让他看见「正在连接」——
+    /// 见 `should_announce_connecting`。
+    retry_requested: Arc<AtomicBool>,
     /// Set once, right before a real app exit, so the loop stops instead of
     /// immediately reconnecting when `cleanup_process` tears the connection
     /// down out from under it. NOT set by every `cleanup_process` call (see
@@ -154,6 +158,7 @@ impl SingboxState {
             phase_tx: Arc::new(phase_tx),
             phase_rx,
             retry: Arc::new(Notify::new()),
+            retry_requested: Arc::new(AtomicBool::new(false)),
             shutting_down: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -183,7 +188,16 @@ pub async fn get_connection(state: &SingboxState) -> Result<DaemonConnection, Co
 /// after installing the daemon service, or when the window regains focus
 /// (a cheap way to recover promptly from a phase like `Unavailable` that
 /// backoff would otherwise sit out for up to 5s).
+///
+/// 只是催一下，不改变界面：用户主动要求的重试走 [`retry_connection_visibly`]。
 pub fn retry_connection(state: &SingboxState) {
+    state.retry.notify_one();
+}
+
+/// 用户点了按钮（重试、安装、修复、接管……）之后的重连：和
+/// [`retry_connection`] 一样，但会先切到「正在连接」，让点击有反馈。
+pub fn retry_connection_visibly(state: &SingboxState) {
+    state.retry_requested.store(true, Ordering::Relaxed);
     state.retry.notify_one();
 }
 
@@ -261,6 +275,20 @@ fn publish(app: &AppHandle, state: &SingboxState, phase: ConnectionPhase) {
     let _ = app.emit(DAEMON_STATE_EVENT, phase);
 }
 
+/// 开始一次连接尝试时，要不要把界面切到「正在连接」。
+///
+/// 已经停在某个失败相位上的后台重试不切：它每隔几秒就来一次，切过去又切回来，
+/// 错误页和上面的按钮会跟着一闪一闪，点都点不准。结果真的变了自然会发布新相位。
+fn should_announce_connecting(current: &ConnectionPhase, requested_by_user: bool) -> bool {
+    requested_by_user
+        || !matches!(
+            current,
+            ConnectionPhase::Unavailable { .. }
+                | ConnectionPhase::VersionMismatch { .. }
+                | ConnectionPhase::OwnedByOtherUser
+        )
+}
+
 enum AttemptOutcome {
     /// Was connected and ran the status subscription until the stream
     /// ended (worker died, service restarted out from under us, pipe
@@ -307,7 +335,10 @@ async fn run_reconciliation_attempt(app: &AppHandle, state: &SingboxState) -> At
         }
     }
 
-    publish(app, state, ConnectionPhase::Connecting);
+    let requested_by_user = state.retry_requested.swap(false, Ordering::Relaxed);
+    if should_announce_connecting(&get_daemon_state(state), requested_by_user) {
+        publish(app, state, ConnectionPhase::Connecting);
+    }
 
     let daemon_path = match crate::daemon::install::daemon_executable_path() {
         Ok(path) if path.exists() || dev_address.is_some() => path,
@@ -537,7 +568,7 @@ pub fn spawn_reconciliation_loop(app: AppHandle, state: SingboxState) {
 /// independent best-effort in the same way.
 fn build_config_content(store: &Store, profile_id: &str) -> Result<String, CommandError> {
     let content = crate::store::profiles::read_content(store, profile_id)?;
-    let mut base_config: serde_json::Value = serde_json::from_str(&content)?;
+    let mut base_config = crate::config::jsonc::parse_profile_config(&content)?;
 
     if let Some(override_config) = crate::config::get_override_config_if_enabled(store)? {
         crate::config::apply_config_override(&mut base_config, &override_config);
@@ -669,6 +700,29 @@ pub async fn stop_singbox(state: State<'_, SingboxState>) -> Result<(), CommandE
     stop(state.inner()).await
 }
 
+/// 从另一个 Windows 用户手里接管 daemon。
+///
+/// 自己拨一条临时连接，而不是用 `get_connection`：`OwnedByOtherUser` 相位下
+/// reconciliation loop 在认领之前就返回了，`state.client` 必然是空的。接管
+/// 成功后这条连接就丢掉，由 loop 重新走一遍正常的握手。
+pub async fn take_over(state: &SingboxState) -> Result<(), CommandError> {
+    let daemon_path = crate::daemon::install::daemon_executable_path()?;
+    let client = with_timeout(
+        "connect to sing-box-daemon",
+        CONNECT_TIMEOUT,
+        DaemonClient::connect(&daemon_path),
+    )
+    .await?;
+    // 接管会停掉对方正在跑的实例，所以用启停那一档的时限。
+    with_lifecycle_timeout(
+        "take over the sing-box-daemon service",
+        client.connection.take_over_service(),
+    )
+    .await?;
+    retry_connection_visibly(state);
+    Ok(())
+}
+
 /// Current connection phase, for a component's first render — the
 /// reconciliation loop keeps this fresh from then on via `DAEMON_STATE_EVENT`.
 pub fn get_daemon_state(state: &SingboxState) -> ConnectionPhase {
@@ -681,13 +735,8 @@ pub fn get_daemon_state(state: &SingboxState) -> ConnectionPhase {
 /// unattended. The daemon service itself, and any other owner, is
 /// unaffected.
 ///
-/// Also used to disconnect before uninstalling the daemon service
-/// (`commands::singbox::uninstall_daemon_service`) — in that case the
-/// reconciliation loop is deliberately left running: it'll settle into
-/// `NotInstalled` on its own once the uninstall completes, and pick the
-/// connection back up automatically if the service is ever reinstalled.
-/// Only `stop_reconciliation_loop` (called separately, right before a real
-/// app exit) actually stops it.
+/// Doesn't stop the reconciliation loop — `stop_reconciliation_loop`
+/// (called separately, right before a real app exit) does that.
 pub async fn cleanup_process(state: &SingboxState) {
     let client = {
         let mut guard = state.client.lock().await;
@@ -712,6 +761,44 @@ pub async fn cleanup_process(state: &SingboxState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn background_retries_do_not_flicker_the_error_page() {
+        let failures = [
+            ConnectionPhase::Unavailable {
+                error_message: "pipe closed".to_string(),
+            },
+            ConnectionPhase::VersionMismatch {
+                daemon_version: "1.0.0".to_string(),
+                bundled_version: "1.0.1".to_string(),
+            },
+            ConnectionPhase::OwnedByOtherUser,
+        ];
+        for phase in failures {
+            assert!(!should_announce_connecting(&phase, false), "{phase:?}");
+            // 用户自己点的重试要有反馈。
+            assert!(should_announce_connecting(&phase, true), "{phase:?}");
+        }
+        // 断线、服务刚装好/刚启动：这是真的状态变化，照常显示。
+        for phase in [
+            ConnectionPhase::Connecting,
+            ConnectionPhase::NotInstalled,
+            ConnectionPhase::NotRunning,
+        ] {
+            assert!(should_announce_connecting(&phase, false), "{phase:?}");
+        }
+    }
+
+    #[test]
+    fn a_profile_with_comments_and_trailing_commas_can_be_started() {
+        // 导入时的校验用 sing-box 的解析器，它接受这些写法 —— 启动这一步也得
+        // 接受，否则就是「导得进来、启动不了」。
+        let (store, id) =
+            store_with_profile("{\n  // 日志\n  \"log\": { \"level\": \"info\", },\n}");
+        let composed = build_config_content(&store, &id).expect("compose");
+        let value: serde_json::Value = serde_json::from_str(&composed).expect("strict json");
+        assert!(value["log"].is_object());
+    }
 
     // `start_with_profile` 那一半要真 daemon。这里测的是它之前的那一步：
     // 三层合并出最终交给 `StartService` 的内容。单独的合并函数各自有测试

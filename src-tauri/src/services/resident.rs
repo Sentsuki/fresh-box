@@ -246,31 +246,28 @@ async fn run_clash_mode(
         match connection.subscribe_clash_mode().await {
             Ok(mut stream) => {
                 // `SubscribeClashMode` 只推当前模式，不带可选模式列表。列表
-                // 从 `GetClashModeStatus` 取一次就够 —— 它由配置决定，实例
-                // 运行期间不会变。等第一条推送到达再取，因为那条推送到达就
-                // 意味着实例已经 started，而 `GetClashModeStatus` 恰好要求
-                // 这一点。
+                // 从 `GetClashModeStatus` 取，见 `handle_mode_push`。
                 let mut available: Vec<String> = Vec::new();
                 loop {
                     tokio::select! {
                         _ = cancel.changed() => return,
                         message = stream.message() => match message {
                             Ok(Some(mode)) => {
-                                if available.is_empty()
-                                    && let Ok(status) = connection.clash_mode_status().await
-                                {
-                                    available = status.mode_list;
-                                }
-                                // 记住当前模式，下次启动实例时回填成
-                                // `clash_api.default_mode`（审计项 M-09）。
-                                remember_mode(&mode.mode);
-                                publish_if_changed(
-                                    &resident.mode_tx,
-                                    ModeState {
-                                        available: available.clone(),
-                                        current: mode.mode,
-                                    },
-                                );
+                                let list_modes = async || {
+                                    connection
+                                        .clash_mode_status()
+                                        .await
+                                        .map(|status| status.mode_list)
+                                        .unwrap_or_default()
+                                };
+                                handle_mode_push(
+                                    &resident,
+                                    &mut available,
+                                    mode.mode,
+                                    list_modes,
+                                    &remember_mode,
+                                )
+                                .await;
                             }
                             _ => break,
                         },
@@ -284,6 +281,41 @@ async fn run_clash_mode(
             return;
         }
     }
+}
+
+/// 处理 `SubscribeClashMode` 的一条推送。
+///
+/// 这条流会跨实例存活：实例停止或重载时，上游推一条**空**模式，意思是「现在
+/// 没有实例」，不是用户选了「空」。所以空模式不落盘 —— 存下来会盖掉真正记住的
+/// 那个，下次启动就回不到上次的模式；同时作废可选列表，因为下一个实例可能换了
+/// 配置。
+///
+/// 可选列表由配置决定，实例运行期间不变，所以只在手上没有时取一次。等非空推送
+/// 到达再取，是因为那意味着实例已经 started，而 `GetClashModeStatus` 恰好要求
+/// 这一点。
+async fn handle_mode_push(
+    resident: &ResidentState,
+    available: &mut Vec<String>,
+    mode: String,
+    list_modes: impl AsyncFnOnce() -> Vec<String>,
+    remember_mode: &ModeSink,
+) {
+    if mode.is_empty() {
+        available.clear();
+    } else {
+        if available.is_empty() {
+            *available = list_modes().await;
+        }
+        // 下次启动实例时回填成 `clash_api.default_mode`（审计项 M-09）。
+        remember_mode(&mode);
+    }
+    publish_if_changed(
+        &resident.mode_tx,
+        ModeState {
+            available: available.clone(),
+            current: mode,
+        },
+    );
 }
 
 // ── 状态变化通知 ────────────────────────────────────────────────────────────
@@ -546,6 +578,33 @@ mod tests {
             .expect("a change must wake the subscriber")
             .expect("channel stays open");
         assert_eq!(rx.borrow().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn stopping_the_instance_does_not_forget_the_clash_mode() {
+        let state = ResidentState::new();
+        let remembered = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sink: ModeSink = {
+            let remembered = remembered.clone();
+            Arc::new(move |mode| remembered.lock().unwrap().push(mode.to_string()))
+        };
+        let mut available = Vec::new();
+
+        let old = async || vec!["rule".to_string(), "global".to_string()];
+        handle_mode_push(&state, &mut available, "global".into(), old, &sink).await;
+        assert_eq!(state.mode().available, ["rule", "global"]);
+
+        // 实例停了：上游推空模式。
+        let unreachable = async || panic!("no instance to ask");
+        handle_mode_push(&state, &mut available, String::new(), unreachable, &sink).await;
+        assert_eq!(state.mode(), ModeState::default());
+        assert_eq!(*remembered.lock().unwrap(), ["global"]);
+
+        // 换了配置再起来：列表要重新取，不能沿用上一份配置的。
+        let new = async || vec!["direct".to_string()];
+        handle_mode_push(&state, &mut available, "direct".into(), new, &sink).await;
+        assert_eq!(state.mode().available, ["direct"]);
+        assert_eq!(*remembered.lock().unwrap(), ["global", "direct"]);
     }
 
     #[test]

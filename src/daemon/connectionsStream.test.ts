@@ -72,7 +72,11 @@ vi.mock("../hooks/useConnectionsStream", () => ({
   },
 }));
 
-import { stopConnectionsStream } from "./connectionsStream";
+import {
+  currentConnections,
+  publishConnections,
+  stopConnectionsStream,
+} from "./connectionsStream";
 
 function newEvent(id: string) {
   return create(ConnectionEventSchema, {
@@ -152,12 +156,26 @@ describe("每一帧", () => {
     expect(store.closed).toHaveLength(1);
   });
 
-  it("暂停时整帧不处理", () => {
-    hooks.emit(frame([newEvent("a")]));
+  it("暂停时画面定住，恢复后是真实状态", () => {
+    hooks.emit(frame([newEvent("a"), newEvent("b")]));
     store.isPaused = true;
-    hooks.emit(frame([newEvent("b")]));
+    hooks.emit(
+      frame([closedEvent("a"), updateEvent("b", 10n, 20n), newEvent("c")]),
+    );
 
-    expect(store.active.map((c) => c.id)).toEqual(["a"]);
+    // 定住：成员不变，已经交出去的条目数字也不变。
+    expect(store.active.map((c) => c.id)).toEqual(["a", "b"]);
+    expect(store.active[1].download).toBe(0);
+    expect(store.closed).toHaveLength(0);
+    // 动作类的读取不受暂停影响。
+    expect(currentConnections().map((c) => c.id)).toEqual(["b", "c"]);
+
+    // 恢复不依赖下一帧。增量丢了就补不回来，所以暂停期间必须照常累加。
+    store.isPaused = false;
+    publishConnections();
+    expect(store.active.map((c) => c.id)).toEqual(["b", "c"]);
+    expect(store.active[0].download).toBe(20);
+    expect(store.closed.map((c) => c.id)).toEqual(["a"]);
   });
 
   it("已关闭列表有上限", () => {

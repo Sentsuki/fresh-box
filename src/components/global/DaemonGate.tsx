@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   installDaemonService,
   repairDaemonService,
@@ -16,7 +16,8 @@ import type {
 } from "../../types/daemon";
 
 /**
- * daemon 连接相位的唯一闸门。
+ * daemon 连接相位的唯一闸门。只包住离开连接就没有内容的页面（见 `App.tsx`
+ * 的 `NEEDS_DAEMON`）。
  *
  * 这是审计项 H-01 的结构性修复。后端一直把 7 个相位建模得很清楚并推给前端，
  * 但**没有任何组件读它** —— `connectionPhase` 写进 store 就没人管了，于是
@@ -112,16 +113,21 @@ const VIEWS: Record<DaemonPhaseName, PhaseView> = {
 export function DaemonGate({ children }: { children: ReactNode }) {
   const phase = useSingboxStore((s) => s.connectionPhase);
   const { error } = useToast();
+  const [running, setRunning] = useState(false);
   const view = VIEWS[phase.phase];
 
   if (view.passthrough) return <>{children}</>;
 
   const run = async () => {
     if (!view.action) return;
+    // 这些动作要等 UAC 或等 daemon 应答，期间按钮停用，免得重复触发。
+    setRunning(true);
     try {
       await view.action.run();
     } catch (err) {
       error(getErrorMessage(err));
+    } finally {
+      setRunning(false);
     }
   };
 
@@ -137,7 +143,9 @@ export function DaemonGate({ children }: { children: ReactNode }) {
         </p>
         {view.action && (
           <div className="flex flex-col items-center gap-2">
-            <Button onClick={() => void run()}>{view.action.label}</Button>
+            <Button loading={running} onClick={() => void run()}>
+              {view.action.label}
+            </Button>
             {view.action.elevated && (
               <span className="text-xs text-(--wb-text-tertiary)">
                 Requires administrator approval

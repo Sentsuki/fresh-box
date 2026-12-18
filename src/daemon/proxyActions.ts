@@ -1,7 +1,7 @@
 import type { Group } from "../gen/daemon/started_service_pb";
 import { startedService } from "./clients";
 import { currentGroups, onGroupsChanged } from "./groupsStream";
-import { useConnectionsStore } from "../hooks/useConnectionsStream";
+import { currentConnections } from "./connectionsStream";
 
 /**
  * 测速与切换节点的副作用。
@@ -122,9 +122,9 @@ export function awaitGroupDelays(
  * 规则的直接后果，不是重复实现的疏忽。
  */
 export async function closeConnectionsByGroup(groupTag: string): Promise<void> {
-  const targets = useConnectionsStore
-    .getState()
-    .active.filter((connection) => connection.chains.includes(groupTag))
+  // 读累加表而不是 store：连接页暂停时 store 是定住的，照它关会漏掉新连接。
+  const targets = currentConnections()
+    .filter((connection) => connection.chains.includes(groupTag))
     .map((connection) => connection.id);
 
   await Promise.allSettled(

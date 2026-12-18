@@ -13,6 +13,7 @@ vi.mock("./useToast", () => ({
 vi.mock("../daemon/connectionsStream", () => ({
   startConnectionsStream: vi.fn(),
   stopConnectionsStream: vi.fn(),
+  publishConnections: vi.fn(),
 }));
 
 import {

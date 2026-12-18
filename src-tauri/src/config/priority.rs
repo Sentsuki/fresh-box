@@ -69,7 +69,7 @@ pub(crate) fn check_config_fields_inner(
     profile_id: &str,
 ) -> Result<ConfigFieldsCheck, CommandError> {
     let config_content = crate::store::profiles::read_content(store, profile_id)?;
-    let config: Value = serde_json::from_str(&config_content)?;
+    let config = crate::config::jsonc::parse_profile_config(&config_content)?;
 
     let mut result = ConfigFieldsCheck {
         has_stack_field: false,

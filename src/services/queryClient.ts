@@ -28,3 +28,20 @@ export const queryKeys = {
   reportFiles: (kind: string, id: string) => ["reports", kind, id],
   priorityConfig: (profileId: string | null) => ["priorityConfig", profileId],
 } as const;
+
+/**
+ * 连上 daemon 之后要重新读的查询。
+ *
+ * Settings 和 Advanced 在断线时也能打开，这几条那时读到的是失败或旧值；页面
+ * 不会因为重新连上而重新挂载，所以得主动作废。
+ */
+export function refreshDaemonQueries() {
+  for (const queryKey of [
+    queryKeys.daemonServiceInstalled,
+    queryKeys.coreVersion,
+    queryKeys.workingDirectory,
+    ["reports"],
+  ]) {
+    void queryClient.invalidateQueries({ queryKey });
+  }
+}

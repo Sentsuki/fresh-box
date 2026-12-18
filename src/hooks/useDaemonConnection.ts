@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { getDaemonState } from "../services/api";
+import { refreshDaemonQueries } from "../services/queryClient";
 import type { DaemonConnectionPhase } from "../types/daemon";
 import { useSingboxStore } from "../stores/singboxStore";
 import { isWindowVisible } from "./useWindowVisibility";
@@ -38,11 +39,14 @@ function applyPhase(
 ) {
   const singbox = useSingboxStore.getState();
   const wasRunning = singbox.isRunning;
+  const wasConnected = singbox.connectionPhase.phase === "connected";
   const running =
     phase.phase === "connected" && phase.status.state === "started";
 
   singbox.setConnectionPhase(phase);
   singbox.setRunning(running);
+
+  if (phase.phase === "connected" && !wasConnected) refreshDaemonQueries();
 
   if (running === wasRunning) return;
 

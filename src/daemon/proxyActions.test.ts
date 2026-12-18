@@ -36,8 +36,8 @@ vi.mock("./groupsStream", () => ({
 }));
 
 const active: { id: string; chains: string[] }[] = [];
-vi.mock("../hooks/useConnectionsStream", () => ({
-  useConnectionsStore: { getState: () => ({ active }) },
+vi.mock("./connectionsStream", () => ({
+  currentConnections: () => active,
 }));
 
 import {

@@ -2,6 +2,7 @@ pub mod app_settings;
 pub mod config_override;
 pub mod exit_expect;
 pub mod io;
+pub mod jsonc;
 pub mod paths;
 pub mod priority;
 

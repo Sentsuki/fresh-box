@@ -272,12 +272,21 @@ jobs:
       # here too and not only in ci.yml — a tag can be pushed from any
       # commit, including one ci.yml never saw. Same commands, so the Rust
       # cache is already warm from the compile above.
-      - name: Checks
+      #
+      # One step per command, on purpose: pwsh only reports the exit code of
+      # the *last* native command in a script, so bundling these together
+      # silently let lint and frontend test failures through.
+      - name: Frontend lint
         shell: pwsh
-        run: |
-          pnpm lint:check --max-warnings=0
-          pnpm test:coverage
-          cargo test --manifest-path src-tauri/Cargo.toml
+        run: pnpm lint:check --max-warnings=0
+
+      - name: Frontend tests
+        shell: pwsh
+        run: pnpm test:coverage
+
+      - name: Rust tests
+        shell: pwsh
+        run: cargo test --manifest-path src-tauri/Cargo.toml
 
       # Builds the frontend, compiles fresh-box (renamed sing-box.exe via
       # mainBinaryName), and bundles the daemon + drivers from
