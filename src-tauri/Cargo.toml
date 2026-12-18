@@ -1,6 +1,6 @@
 [package]
 name = "fresh-box"
-version = "1.14.9"
+version = "1.14.10"
 description = "fresh-box"
 authors = ["sentsuki"]
 edition = "2024"
