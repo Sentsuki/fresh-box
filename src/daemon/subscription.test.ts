@@ -3,7 +3,7 @@ import { useSingboxStore } from "../stores/singboxStore";
 import { createStreamController, type StreamStatus } from "./subscription";
 
 /**
- * 流控制器的状态机 —— 原来是 Rust 的 `services::streams::run_with_reconnect`。
+ * 流控制器的状态机（`createStreamController`）。
  *
  * 值得测的是那条最容易写错的分支：流结束**不一定**是错误。sing-box 正常停止
  * 时所有订阅都会结束，要是一律当成 error，用户每次手动停止都会看到一排红色的

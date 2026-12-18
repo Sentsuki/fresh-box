@@ -1,7 +1,7 @@
 // 阶段 1 的验证：常驻订阅确实能对着真实 daemon 建立起来，并且在实例没跑的
 // 时候安静地等待而不是打转。
 //
-// 和 `bridge_e2e.rs` 一样，需要一个开发用 daemon（见 `docs/development.md`）：
+// 和 `bridge_e2e.rs` 一样，需要一个开发用 daemon（原因见那边的注释）：
 //
 //   sing-box-daemon.exe run --listen 127.0.0.1:19090 --working-directory <tmp>
 //
@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use fresh_box_lib::daemon::DaemonClient;
-use fresh_box_lib::services::resident::{ResidentState, noop_mode_sink, spawn_session};
+use fresh_box_lib::services::resident::{ResidentState, spawn_session};
 
 const DEV_ADDR: &str = "127.0.0.1:19090";
 
@@ -51,7 +51,7 @@ async fn session_subscriptions_wait_quietly_without_a_running_instance() {
 
     let resident = Arc::new(ResidentState::new());
     let connection = connect().await;
-    let session = spawn_session(resident.clone(), connection, noop_mode_sink());
+    let session = spawn_session(resident.clone(), connection);
 
     // 两条订阅都会在 `waitForStarted` 上挂住。给足够时间让「实现写错成重试
     // 打转」暴露出来 —— 那种写法会反复建流失败、也不会往状态里写东西。
@@ -79,7 +79,7 @@ async fn dropping_the_session_guard_clears_resident_state() {
     let resident = Arc::new(ResidentState::new());
     let mut changes = resident.subscribe_groups();
 
-    let session = spawn_session(resident.clone(), connect().await, noop_mode_sink());
+    let session = spawn_session(resident.clone(), connect().await);
     tokio::time::sleep(Duration::from_millis(200)).await;
 
     // 会话结束必须把常驻状态清空，否则托盘会在断连后继续显示一份已经不对的

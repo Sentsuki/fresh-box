@@ -22,6 +22,7 @@
 // `io.Discard` and stops serving on EOF) — `WorkerProcess::shutdown` relies
 // on that instead of killing the process outright.
 
+use std::collections::VecDeque;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,7 +30,7 @@ use std::time::Duration;
 
 use rand::RngExt as _;
 use tokio::io::AsyncBufReadExt;
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStderr, ChildStdin, Command};
 use tokio::sync::{Mutex, Notify};
 
 use crate::errors::CommandError;
@@ -37,6 +38,9 @@ use crate::errors::CommandError;
 use super::WORKER_PIPE_PREFIX;
 
 const READY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// 启动失败时，错误信息里带上 worker 最后说的几行。
+const STDERR_TAIL_LINES: usize = 5;
 
 /// RAII handle to a Windows Job Object created with
 /// `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, with the worker process assigned to
@@ -132,7 +136,8 @@ pub struct WorkerProcess {
     /// promptly.
     kill_signal: Arc<Notify>,
     /// Kept alive only for its `Drop` side effect — see `KillOnDropJob`.
-    _job: KillOnDropJob,
+    /// `None` if it couldn't be set up.
+    _job: Option<KillOnDropJob>,
     /// The worker's own listen pipe. The worker's *own* gRPC server only
     /// registers `ApplicationService` on this (see `cmd_worker.go`
     /// upstream: `RegisterApplicationServiceServer`) — config
@@ -152,6 +157,58 @@ pub struct WorkerProcess {
 fn random_pipe_path() -> String {
     let suffix: u64 = rand::rng().random();
     format!("{WORKER_PIPE_PREFIX}{suffix:016x}")
+}
+
+/// 把 worker 的 stderr 逐行写进日志，读到 EOF 为止，返回最后几行。
+///
+/// 上游的致命错误只打在 stderr（`log.Fatal`），不读的话启动失败就只剩一句
+/// 「没等到 READY」；而且没人读的管道写满之后，worker 会卡在写日志上。
+async fn drain_stderr(stderr: ChildStderr) -> VecDeque<String> {
+    let mut tail = VecDeque::with_capacity(STDERR_TAIL_LINES);
+    let mut reader = tokio::io::BufReader::new(stderr);
+    let mut buffer = Vec::new();
+    loop {
+        buffer.clear();
+        // 按字节读再宽松解码：`lines()` 遇到一个非 UTF-8 字节就报错，后面的
+        // 就都读不到了。
+        match reader.read_until(b'\n', &mut buffer).await {
+            Ok(0) | Err(_) => return tail,
+            Ok(_) => {}
+        }
+        let line = String::from_utf8_lossy(&buffer).trim().to_string();
+        if line.is_empty() {
+            continue;
+        }
+        tracing::info!(target: "daemon_worker", "{line}");
+        if tail.len() == STDERR_TAIL_LINES {
+            tail.pop_front();
+        }
+        tail.push_back(line);
+    }
+}
+
+/// 启动失败：收掉进程，把 worker 自己说的原因接在错误后面。
+async fn startup_failure(
+    mut child: Child,
+    stderr: Option<tokio::task::JoinHandle<VecDeque<String>>>,
+    reason: &str,
+) -> CommandError {
+    let _ = child.kill().await;
+    // 进程没了 stderr 就会 EOF；限时是防它把句柄传给了别的进程。
+    let tail = match stderr {
+        Some(task) => tokio::time::timeout(Duration::from_secs(1), task)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default(),
+        None => VecDeque::new(),
+    };
+    let message = if tail.is_empty() {
+        reason.to_string()
+    } else {
+        format!("{reason}: {}", Vec::from(tail).join("\n"))
+    };
+    CommandError::FailedToStartProcess(message)
 }
 
 /// Spawn `sing-box-daemon.exe worker ...` as a child of the current
@@ -187,8 +244,16 @@ pub async fn spawn(daemon_executable: &std::path::Path) -> Result<WorkerProcess,
 
     // Assign to a kill-on-close job immediately, before anything below can
     // fail/`.await` and leave the process running unsupervised in the
-    // meantime — see `KillOnDropJob`.
-    let job = spawn_kill_on_drop_job(&child)?;
+    // meantime — see `KillOnDropJob`. 失败不拦：worker 一启动就退出时也会走到
+    // 这里，真正的原因要等下面读它的 stderr 才知道。
+    let job = spawn_kill_on_drop_job(&child)
+        .inspect_err(|e| tracing::warn!(error = %e, "daemon worker is not tied to this process"))
+        .ok();
+
+    let stderr = child
+        .stderr
+        .take()
+        .map(|stderr| tokio::spawn(drain_stderr(stderr)));
 
     let stdout = child.stdout.take().ok_or_else(|| {
         CommandError::FailedToStartProcess("daemon worker has no stdout pipe".into())
@@ -208,16 +273,12 @@ pub async fn spawn(daemon_executable: &std::path::Path) -> Result<WorkerProcess,
     match ready {
         Ok(true) => {}
         Ok(false) => {
-            let _ = child.kill().await;
-            return Err(CommandError::FailedToStartProcess(
-                "daemon worker exited before signalling READY".into(),
-            ));
+            let reason = "daemon worker exited before signalling READY";
+            return Err(startup_failure(child, stderr, reason).await);
         }
         Err(_) => {
-            let _ = child.kill().await;
-            return Err(CommandError::FailedToStartProcess(
-                "daemon worker did not signal READY in time".into(),
-            ));
+            let reason = "daemon worker did not signal READY in time";
+            return Err(startup_failure(child, stderr, reason).await);
         }
     }
 
@@ -388,4 +449,29 @@ static SHARED_WORKER: std::sync::OnceLock<SharedWorker> = std::sync::OnceLock::n
 /// `spawn()` directly.
 pub fn shared_worker() -> &'static SharedWorker {
     SHARED_WORKER.get_or_init(SharedWorker::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_worker_that_dies_early_says_why() {
+        let path =
+            std::env::temp_dir().join(format!("fresh-box-fake-worker-{}.cmd", std::process::id()));
+        std::fs::write(
+            &path,
+            "@echo FATAL listen on socket: access denied 1>&2\r\n@exit /b 1\r\n",
+        )
+        .unwrap();
+        let result = spawn(&path).await;
+        let _ = std::fs::remove_file(&path);
+
+        let message = result.err().expect("it never said READY").to_string();
+        assert!(message.contains("before signalling READY"), "{message}");
+        assert!(
+            message.contains("listen on socket: access denied"),
+            "{message}"
+        );
+    }
 }

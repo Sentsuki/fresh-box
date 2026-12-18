@@ -66,7 +66,7 @@ fn map_status(context: &str, status: tonic::Status) -> CommandError {
 /// A non-positive value is passed through unchanged: the daemon's own
 /// `if interval <= 0 { interval = time.Second }` already does the right
 /// thing for "use the default interval" (see `subscribe_connections(0)` in
-/// `daemon_control.rs`), and multiplying wouldn't change its sign anyway.
+/// `services::resident`), and multiplying wouldn't change its sign anyway.
 fn to_interval_nanos(interval_ms: i64) -> i64 {
     if interval_ms <= 0 {
         interval_ms

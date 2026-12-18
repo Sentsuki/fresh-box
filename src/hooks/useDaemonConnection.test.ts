@@ -21,6 +21,7 @@ const hooks = vi.hoisted(() => ({
   visible: true,
   toastSuccess: [] as string[],
   toastError: [] as string[],
+  queriesRefreshed: 0,
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -36,6 +37,11 @@ vi.mock("../services/api", () => ({
       : new Promise<DaemonConnectionPhase>((resolve) => {
           hooks.resolveSnapshot = resolve;
         }),
+}));
+vi.mock("../services/queryClient", () => ({
+  refreshDaemonQueries: () => {
+    hooks.queriesRefreshed += 1;
+  },
 }));
 vi.mock("./streamLifecycle", () => ({
   startAllStreams: () => {
@@ -87,6 +93,7 @@ beforeEach(() => {
   hooks.visible = true;
   hooks.toastSuccess = [];
   hooks.toastError = [];
+  hooks.queriesRefreshed = 0;
   useSingboxStore.setState({ isRunning: false, connectionPhase: stopped });
 });
 
@@ -156,6 +163,19 @@ describe("运行状态变化", () => {
       "not-installed",
     );
     expect(hooks.toastSuccess).toHaveLength(0);
+  });
+});
+
+describe("重新连上", () => {
+  it("刷新断线期间读失败的查询，且只在连上的那一下", async () => {
+    // Settings/Advanced 断线时也开着，不会靠重新挂载来重读。
+    await mount();
+    emit(lost);
+    expect(hooks.queriesRefreshed).toBe(0);
+    emit(stopped);
+    expect(hooks.queriesRefreshed).toBe(1);
+    emit(running);
+    expect(hooks.queriesRefreshed).toBe(1);
   });
 });
 

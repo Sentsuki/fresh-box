@@ -22,6 +22,7 @@ import Profiles from "./pages/Profiles";
 import Proxies from "./pages/Proxies";
 import Settings from "./pages/Settings";
 import { useAppStore } from "./stores/appStore";
+import type { AppPage } from "./types/app";
 import { useProxyStore } from "./stores/proxyStore";
 import { useDaemonConnectionListener } from "./hooks/useDaemonConnection";
 import { useWindowVisibilityListener } from "./hooks/useWindowVisibility";
@@ -37,7 +38,24 @@ function LoadingScreen() {
   );
 }
 
-function PageContent({ page }: { page: string }) {
+/**
+ * 哪些页面离开 daemon 连接就没有内容可显示 —— 只有它们经过 `DaemonGate`。
+ *
+ * 其余页面在连不上时反而最有用：在 Settings 里更新应用、重装或卸载服务，在
+ * Profiles 里导入配置，在 Advanced 里看崩溃报告、测直连。它们也有用户正在
+ * 编辑的内容（Config Override），不能因为连接抖一下就被卸载掉。
+ */
+const NEEDS_DAEMON: Record<AppPage, boolean> = {
+  overview: true,
+  proxy: true,
+  connections: true,
+  logs: true,
+  profiles: false,
+  advanced: false,
+  settings: false,
+};
+
+function PageContent({ page }: { page: AppPage }) {
   switch (page) {
     case "overview":
       return <Overview />;
@@ -161,9 +179,13 @@ export default function App() {
                 <ErrorBoundary key={currentPage}>
                   {/* daemon 连接相位的唯一闸门 —— 见 DaemonGate 的注释：
                         相位穷举由类型系统保证，漏掉一个是编译错误。 */}
-                  <DaemonGate>
+                  {NEEDS_DAEMON[currentPage] ? (
+                    <DaemonGate>
+                      <PageContent page={currentPage} />
+                    </DaemonGate>
+                  ) : (
                     <PageContent page={currentPage} />
-                  </DaemonGate>
+                  )}
                 </ErrorBoundary>
               </div>
             </div>

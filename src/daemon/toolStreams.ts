@@ -10,10 +10,8 @@ import { useSingboxStore } from "../stores/singboxStore";
 /**
  * 网络质量测试与 STUN 测试。
  *
- * 以前是「start 命令 + Tauri 事件 + cancel 命令」三件套（`services/tools.rs`
- * 加 `commands/tools.rs`，共约 250 行 Rust）。走 bridge 之后它就是一条普通的
- * 服务端流：`for await` 读进度，取消就 abort 那个 signal —— 不需要 Rust 侧的
- * 任务槽位管理，也不需要一个单独的 cancel 命令。
+ * 走 bridge 的普通服务端流：`for await` 读进度，取消就 abort 那个 signal ——
+ * 不需要单独的 cancel 命令。
  *
  * 这里的 bigint → number 转换是前端把 proto 消息适配到自己的视图模型，不是
  * 「发明数据」：字段一一对应，没有凭空造出来的东西，而且这一步发生在消费端

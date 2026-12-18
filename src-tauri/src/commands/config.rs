@@ -22,12 +22,21 @@ use tauri::{Manager, State};
 
 // ── 订阅抓取用的共享 HTTP 客户端 ────────────────────────────────────────────
 
+/// 很多订阅服务按 UA 里有没有 `sing-box`（以及后面的版本号）决定返回哪种格式的
+/// 配置，所以必须带上它。形状对齐官方客户端的
+/// `SFW (sing-box <版本>; language <语言>)`。
+///
+/// 用应用自己的版本号：发布流程保证它等于打包进去的 sing-box 版本
+/// （`.github/scripts/configure-release.mjs`）。
+const SUBSCRIPTION_USER_AGENT: &str =
+    concat!("fresh-box (sing-box ", env!("CARGO_PKG_VERSION"), ")");
+
 static SUBSCRIPTION_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 fn subscription_client() -> &'static reqwest::Client {
     SUBSCRIPTION_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
-            .user_agent("fresh-box")
+            .user_agent(SUBSCRIPTION_USER_AGENT)
             .timeout(std::time::Duration::from_secs(30))
             .build()
             .expect("Failed to initialize the subscription HTTP client")
@@ -71,6 +80,75 @@ async fn read_limited_response(
     String::from_utf8(buf).map_err(|e| {
         CommandError::validation(format!("Subscription response is not valid UTF-8: {e}"))
     })
+}
+
+/// 出错响应最多读这么多：只为了凑一句提示，够覆盖 HTML 头部的标题就行。
+const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+
+/// 提示里最多放多少个字符的响应内容，和官方客户端一致。
+const MAX_ERROR_DETAIL_CHARS: usize = 512;
+
+/// 把一个非 2xx 的订阅响应变成报错。
+///
+/// 服务器常把真正的原因（订阅过期、流量用完、token 无效……）写在响应内容里，
+/// 只报状态码的话用户只能猜。读响应本身出错就用已经读到的部分 —— 状态码才是
+/// 主要信息，不该让它被一个次要的读取错误盖掉。
+async fn subscription_http_error(response: reqwest::Response) -> CommandError {
+    let status = response.status();
+    let is_html = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.to_ascii_lowercase().contains("html"));
+
+    let mut stream = response.bytes_stream();
+    let mut body: Vec<u8> = Vec::new();
+    while body.len() < MAX_ERROR_BODY_BYTES {
+        let Some(Ok(chunk)) = stream.next().await else {
+            break;
+        };
+        body.extend_from_slice(&chunk);
+    }
+    body.truncate(MAX_ERROR_BODY_BYTES);
+
+    match error_detail(&String::from_utf8_lossy(&body), is_html) {
+        // 有些服务器的内容就是把状态短语重复一遍，不必说两次。
+        Some(detail) if Some(detail.as_str()) != status.canonical_reason() => {
+            CommandError::network(format!("HTTP error {status}: {detail}"))
+        }
+        _ => CommandError::network(format!("HTTP error {status}")),
+    }
+}
+
+/// 从出错响应的内容里提炼一行能放进提示的话；没有可用的就是 `None`。
+///
+/// HTML（Cloudflare 拦截页之类）只取标题，否则提示里全是标签。
+fn error_detail(body: &str, is_html: bool) -> Option<String> {
+    let body = body.trim_start_matches('\u{feff}').trim_start();
+    // 只改 ASCII 大小写，字节偏移和原文一致，可以直接拿来切片。
+    let lower = body.to_ascii_lowercase();
+    let text = if is_html || lower.starts_with("<!doctype html") || lower.starts_with("<html") {
+        let tag = lower.find("<title")?;
+        let start = tag + lower[tag..].find('>')? + 1;
+        let end = start + lower[start..].find("</title")?;
+        &body[start..end]
+    } else {
+        body
+    };
+
+    let line = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if line.is_empty() {
+        return None;
+    }
+    let mut detail: String = line.chars().take(MAX_ERROR_DETAIL_CHARS).collect();
+    if detail.len() < line.len() {
+        detail.push('…');
+    }
+    Some(detail)
 }
 
 /// 从订阅 URL 派生一个**显示名**。
@@ -133,13 +211,11 @@ fn open_with_system(path: &str) -> Result<(), CommandError> {
 // ── 设置 ────────────────────────────────────────────────────────────────────
 
 #[tauri::command]
-#[specta::specta]
 pub async fn open_app_directory() -> Result<(), CommandError> {
     open_with_system(&crate::config::get_app_data_root()?.to_string_lossy())
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn load_app_settings(store: State<'_, Store>) -> Result<AppSettings, CommandError> {
     store
         .run_blocking(crate::config::app_settings::load_app_settings)
@@ -147,7 +223,6 @@ pub async fn load_app_settings(store: State<'_, Store>) -> Result<AppSettings, C
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn save_app_settings(
     store: State<'_, Store>,
     backend_prefs: State<'_, crate::config::app_settings::BackendPrefsState>,
@@ -166,7 +241,6 @@ pub async fn save_app_settings(
 // ── 档案列表 ────────────────────────────────────────────────────────────────
 
 #[tauri::command]
-#[specta::specta]
 pub async fn list_profiles(
     store: State<'_, Store>,
 ) -> Result<Vec<profiles::Profile>, CommandError> {
@@ -194,7 +268,6 @@ fn result_for(
 // ── 导入 / 抓取 ─────────────────────────────────────────────────────────────
 
 #[tauri::command]
-#[specta::specta]
 pub async fn import_profile_file(
     store: State<'_, Store>,
     source_path: String,
@@ -236,7 +309,6 @@ pub async fn import_profile_file(
 /// 编解码是 daemon 的事（`daemon::profile`），读库、读内容文件、落盘是这边的
 /// 事 —— webview 碰不到文件系统，所以路径由前端在保存对话框里选好传进来。
 #[tauri::command]
-#[specta::specta]
 pub async fn export_profile(
     store: State<'_, Store>,
     id: String,
@@ -288,7 +360,6 @@ pub async fn export_profile(
 /// 配置，这个吃的是 libbox 打包过的形式，解开之后同样过一遍 `check_config`
 /// 再入库 —— 分享来的东西更不该被当成可信输入。
 #[tauri::command]
-#[specta::specta]
 pub async fn import_profile_data(
     store: State<'_, Store>,
     source_path: String,
@@ -309,9 +380,18 @@ pub async fn import_profile_data(
         decoded.name
     };
     let url = Some(decoded.remote_path).filter(|path| !path.trim().is_empty());
+    // 自动更新设置是跟着订阅走的，对方怎么设这边就怎么设（`export_profile`
+    // 把它写进去就是为了这个）。本地文件没有地址，谈不上自动更新。
+    let is_subscription = url.is_some();
+    let auto_update = decoded.auto_update;
+    let interval = profiles::interval_from_shared(decoded.auto_update_interval);
     store
         .run_blocking(move |store| {
-            let entry = profiles::create(store, &name, url, &decoded.config)?;
+            let mut entry = profiles::create(store, &name, url, &decoded.config)?;
+            if is_subscription {
+                profiles::set_auto_update(store, &entry.id, auto_update, interval)?;
+                entry = profiles::find(store, &entry.id)?;
+            }
             result_for(store, entry)
         })
         .await
@@ -331,10 +411,7 @@ async fn fetch_subscription(url: &str) -> Result<String, CommandError> {
         .map_err(|e| CommandError::network(format!("Failed to fetch subscription: {e}")))?;
 
     if !response.status().is_success() {
-        return Err(CommandError::network(format!(
-            "HTTP error {}",
-            response.status()
-        )));
+        return Err(subscription_http_error(response).await);
     }
 
     let content = read_limited_response(response, MAX_SUBSCRIPTION_BYTES).await?;
@@ -344,7 +421,6 @@ async fn fetch_subscription(url: &str) -> Result<String, CommandError> {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn add_subscription(
     store: State<'_, Store>,
     url: String,
@@ -361,11 +437,6 @@ pub async fn add_subscription(
 }
 
 #[tauri::command]
-#[specta::specta]
-/// 收 `State<SingboxState>` 而不是 `AppHandle`：`tauri::AppHandle` 默认就是
-/// `AppHandle<Wry>`，一个命令带上它就会把 `collect_commands!` 整份推断成
-/// `Commands<Wry>`，而 `specta_builder` 是对 runtime 泛型的（见 `ipc.rs` 的
-/// 说明）。要的东西本来也只是这一个 state。
 pub async fn update_subscription(
     store: State<'_, Store>,
     singbox: State<'_, crate::services::singbox::SingboxState>,
@@ -400,10 +471,8 @@ fn profile_lock(id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     guard.entry(id.to_string()).or_default().clone()
 }
 
-/// 抓取 → 校验 → 内容变了才写盘并重载 → 刷新 `last_updated`。用户点的「更新」
-/// 和后台调度器共用这一条，两边不再各写一份。
-///
-/// 返回内容是否真的变了 —— 调度器据此决定要不要通知前端刷新列表。
+/// 按档案现有的地址刷新一次。用户点的「更新」和后台调度器共用这一条，两边
+/// 不再各写一份。返回内容是否真的变了。
 async fn refresh_subscription(
     singbox: &crate::services::singbox::SingboxState,
     store: &Store,
@@ -412,8 +481,6 @@ async fn refresh_subscription(
     let lock = profile_lock(id);
     let _guard = lock.lock().await;
 
-    // 三段：查库 → 抓网络 → 写库。两头是同步 I/O，走阻塞线程池；中间那段
-    // 本来就得在锁外（抓取可能要 30 秒）。
     let lookup_id = id.to_string();
     let profile = store
         .run_blocking(move |store| profiles::find(store, &lookup_id))
@@ -421,34 +488,39 @@ async fn refresh_subscription(
     let url = profile.url.ok_or_else(|| {
         CommandError::resource_not_found("subscription", format!("'{}' has no URL", profile.name))
     })?;
-    let content = fetch_subscription(&url).await?;
+    fetch_and_store(singbox, store, id, url).await
+}
 
-    let id = id.to_string();
-    let write_id = id.clone();
-    // 内容和上次一模一样就不写盘、也不重载 —— 对齐官方的
-    // `if (oldContent !== remoteContent)`。订阅提供方大多每次返回相同内容，
-    // 无条件重载等于每个更新周期都把隧道断一次。
-    // 读不出旧内容（内容文件丢了）按「变了」处理，那本来就该重新落盘。
+/// 抓取 → 校验 → 落库 → 内容变了才重载。调用方必须已经持有 `profile_lock(id)`。
+///
+/// 抓取或校验失败时什么都不改：原来的地址、内容、`last_updated` 全部保留。
+///
+/// 内容和上次一模一样就不重载 —— 对齐官方的 `if (oldContent !== remoteContent)`。
+/// 订阅提供方大多每次返回相同内容，无条件重载等于每个更新周期都把隧道断一次。
+async fn fetch_and_store(
+    singbox: &crate::services::singbox::SingboxState,
+    store: &Store,
+    id: &str,
+    url: String,
+) -> Result<bool, CommandError> {
+    // 网络 I/O 在数据库锁之外（抓取可能要 30 秒）；写库是同步 I/O，走阻塞
+    // 线程池。
+    let content = fetch_subscription(&url).await?;
+    let write_id = id.to_string();
     let changed = store
-        .run_blocking(move |store| {
-            let previous = profiles::read_content(store, &write_id).ok();
-            let changed = previous.as_deref() != Some(content.as_str());
-            if changed {
-                profiles::replace_content(store, &write_id, &content)?;
-            } else {
-                profiles::touch_last_updated(store, &write_id)?;
-            }
-            Ok(changed)
-        })
+        .run_blocking(move |store| profiles::store_fetched(store, &write_id, &url, &content))
         .await?;
 
     if changed {
-        reload_if_selected_and_running(singbox, store, &id).await;
+        reload_if_running(singbox, store, id).await;
     }
     Ok(changed)
 }
 
-/// 内容变了、而且变的正好是当前选中并且正在跑的那份 —— 就地重载。
+/// 内容变了、而且变的正好是正在跑的那份 —— 就地重载。
+///
+/// 看的是**正在跑**的那份，不是选中的那份：两者可能不一致（见
+/// `settings::last_started_profile`），照选中的判断会把用户没在用的配置重载上去。
 ///
 /// 这条策略必须住在后端：以前它只写在前端的 `useConfigs.updateSubscription`
 /// 里，于是后台自动更新命中正在跑的配置时，新内容进了磁盘、隧道里跑的还是旧
@@ -458,17 +530,12 @@ async fn refresh_subscription(
 ///
 /// 失败只记日志：订阅本身已经更新成功了，重载不上是另一回事（daemon 正忙、
 /// 新配置在合并了 override 之后不合法……），不该让「更新订阅」整个报错。
-async fn reload_if_selected_and_running(
+async fn reload_if_running(
     singbox: &crate::services::singbox::SingboxState,
     store: &Store,
     id: &str,
 ) {
-    let selected = settings::selected_profile(store).ok().flatten();
-    if selected.as_deref() != Some(id) {
-        return;
-    }
-
-    if !crate::services::singbox::get_daemon_state(singbox).running() {
+    if crate::services::singbox::running_profile_id(singbox, store).as_deref() != Some(id) {
         return;
     }
 
@@ -482,10 +549,15 @@ async fn reload_if_selected_and_running(
 
 // ── 改 / 删 / 打开 ──────────────────────────────────────────────────────────
 
+/// 换订阅地址，并**立即**从新地址抓一次。
+///
+/// 以前只改数据库里的那一列：界面显示新地址，跑的却还是旧地址的内容，没开
+/// 自动更新的话会一直这样下去。现在对齐官方客户端 —— 新地址抓不下来或者内容
+/// 通不过校验，整个修改就不生效，原来的地址和内容都还在。
 #[tauri::command]
-#[specta::specta]
 pub async fn edit_subscription_url(
     store: State<'_, Store>,
+    singbox: State<'_, crate::services::singbox::SingboxState>,
     id: String,
     url: String,
 ) -> Result<Vec<profiles::Profile>, CommandError> {
@@ -493,16 +565,21 @@ pub async fn edit_subscription_url(
     if trimmed.is_empty() {
         return Err(CommandError::validation("Subscription URL cannot be empty"));
     }
-    store
-        .run_blocking(move |store| {
-            profiles::set_url(store, &id, &trimmed)?;
-            profiles::list(store)
-        })
-        .await
+
+    let lock = profile_lock(&id);
+    let _guard = lock.lock().await;
+
+    let lookup_id = id.clone();
+    let current = store
+        .run_blocking(move |store| profiles::find(store, &lookup_id))
+        .await?;
+    if current.url.as_deref() != Some(trimmed.as_str()) {
+        fetch_and_store(singbox.inner(), store.inner(), &id, trimmed).await?;
+    }
+    store.run_blocking(profiles::list).await
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn set_subscription_auto_update(
     store: State<'_, Store>,
     id: String,
@@ -518,7 +595,6 @@ pub async fn set_subscription_auto_update(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn rename_profile(
     store: State<'_, Store>,
     id: String,
@@ -537,13 +613,21 @@ pub async fn rename_profile(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn delete_profile(
     store: State<'_, Store>,
+    singbox: State<'_, crate::services::singbox::SingboxState>,
     id: String,
 ) -> Result<Vec<profiles::Profile>, CommandError> {
+    let singbox = singbox.inner().clone();
     store
         .run_blocking(move |store| {
+            if crate::services::singbox::running_profile_id(&singbox, store).as_deref()
+                == Some(id.as_str())
+            {
+                return Err(CommandError::validation(
+                    "This profile is running. Stop sing-box or switch to another profile first.",
+                ));
+            }
             profiles::delete(store, &id)?;
             // 删掉的正好是当前选中的，就把选中清空，免得留一个悬空 id。
             if settings::selected_profile(store)?.as_deref() == Some(id.as_str()) {
@@ -555,7 +639,6 @@ pub async fn delete_profile(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn open_config_file(store: State<'_, Store>, id: String) -> Result<(), CommandError> {
     // 存在性通过 `read_content` 确认（它会区分「没这个档案」和「内容文件丢了」），
     // 它要读一整份配置文件 —— 进阻塞线程池。`open_with_system` 留在外面，和
@@ -576,9 +659,13 @@ const AUTO_UPDATE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::fro
 /// 启动后台自动更新循环。应用启动时调一次，跑满进程生命周期。
 ///
 /// 单个订阅刷新失败（网络错误、拉回来的内容没过 `check_config`……）只记日志
-/// 并跳过，不影响这一轮的其他订阅，下一轮到期再试。
+/// 并跳过，不影响这一轮的其他订阅，等满一个完整周期再试。
 pub fn spawn_auto_update_scheduler(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
+        // 每个订阅上次**尝试**自动更新的时刻。失败不会动 `last_updated`，只看
+        // 那个的话，坏掉的订阅到期后每次扫描（60 秒一次）都会重抓。只放内存：
+        // 重启之后立刻补试一次是合理的。
+        let mut attempts = std::collections::HashMap::new();
         loop {
             tokio::time::sleep(AUTO_UPDATE_CHECK_INTERVAL).await;
 
@@ -595,10 +682,14 @@ pub fn spawn_auto_update_scheduler(app: tauri::AppHandle) {
                 continue;
             };
 
+            attempts.retain(|id, _| all.iter().any(|profile| &profile.id == id));
+
             let now = chrono::Utc::now();
             let due: Vec<String> = all
                 .iter()
-                .filter(|profile| profiles::is_due(profile, now))
+                .filter(|profile| {
+                    profiles::is_due(profile, attempts.get(&profile.id).copied(), now)
+                })
                 .map(|profile| profile.id.clone())
                 .collect();
             if due.is_empty() {
@@ -610,6 +701,7 @@ pub fn spawn_auto_update_scheduler(app: tauri::AppHandle) {
             // `refresh_subscription` 里就地做完了 —— 前端不再需要参与。
             let mut any_refreshed = false;
             for id in due {
+                attempts.insert(id.clone(), chrono::Utc::now());
                 match refresh_subscription(&singbox, &store, &id).await {
                     Ok(_) => any_refreshed = true,
                     Err(e) => {
@@ -629,6 +721,93 @@ pub fn spawn_auto_update_scheduler(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_detail_collapses_text_onto_one_line() {
+        assert_eq!(
+            error_detail("  订阅已过期\r\n\r\n  请续费 \n", false).as_deref(),
+            Some("订阅已过期 请续费")
+        );
+        assert_eq!(error_detail("", false), None);
+        assert_eq!(error_detail(" \r\n\t\0", false), None);
+    }
+
+    #[test]
+    fn error_detail_is_cut_by_characters_not_bytes() {
+        let exact = "流".repeat(MAX_ERROR_DETAIL_CHARS);
+        assert_eq!(error_detail(&exact, false), Some(exact.clone()));
+        assert_eq!(
+            error_detail(&format!("{exact}量"), false),
+            Some(format!("{exact}…"))
+        );
+    }
+
+    #[test]
+    fn error_detail_takes_only_the_title_of_an_html_page() {
+        let page = "<!DOCTYPE html><html><head>\n<TITLE lang=\"en\">Attention\n Required!</TITLE></head><body>İ noise</body></html>";
+        // 有没有正确的 Content-Type 都一样。
+        for is_html in [true, false] {
+            assert_eq!(
+                error_detail(page, is_html).as_deref(),
+                Some("Attention Required!")
+            );
+        }
+        // 没有标题（或者被截断了）就只报状态码，不要把标签倒进提示里。
+        assert_eq!(error_detail("<html><body>nope</body></html>", true), None);
+        assert_eq!(error_detail("<html><title>cut off", true), None);
+    }
+
+    /// 起一个只答一次的本地服务器，返回（抓取结果，它收到的请求）。
+    async fn fetch_from_stub(response: &'static str) -> (Result<String, CommandError>, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!("http://{}/sub", listener.local_addr().expect("addr"));
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut buf).await.expect("read");
+                assert_ne!(n, 0, "client hung up before finishing the request");
+                request.extend_from_slice(&buf[..n]);
+            }
+            socket.write_all(response.as_bytes()).await.expect("write");
+            String::from_utf8(request).expect("request is text")
+        });
+        let result = fetch_subscription(&url).await;
+        (result, server.await.expect("stub server"))
+    }
+
+    #[tokio::test]
+    async fn a_rejected_subscription_reports_why_and_identifies_as_sing_box() {
+        let (result, request) = fetch_from_stub(
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 13\r\nConnection: close\r\n\r\ntoken expired",
+        )
+        .await;
+
+        let message = result.expect_err("403 is an error").to_string();
+        assert!(
+            message.contains("403 Forbidden: token expired"),
+            "{message}"
+        );
+        // 服务端靠这一段认出该返回 sing-box 格式。
+        let expected = format!("fresh-box (sing-box {})", env!("CARGO_PKG_VERSION"));
+        assert!(request.contains(&expected), "{request}");
+    }
+
+    #[tokio::test]
+    async fn a_truncated_error_body_does_not_hide_the_status() {
+        let (result, _) = fetch_from_stub(
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 999\r\nConnection: close\r\n\r\nBad Gateway",
+        )
+        .await;
+
+        let message = result.expect_err("502 is an error").to_string();
+        assert!(message.ends_with("HTTP error 502 Bad Gateway"), "{message}");
+    }
 
     #[test]
     fn display_name_comes_from_the_url_tail() {

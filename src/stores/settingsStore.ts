@@ -46,6 +46,29 @@ interface SettingsActions {
   setLastShownUpdateVersion: (version: string) => Promise<void>;
 }
 
+/**
+ * 排队落盘：同一时刻最多一次保存在途。
+ *
+ * 后端的 `save_app_settings` 是整份覆盖，而并发的两个 IPC 调用谁先写库没有
+ * 保证 —— 各发各的，旧的那份可能后到，把新值盖掉。
+ *
+ * 等待期间的多次修改合并成一次：真正开始保存时才取当时的最新值。返回的 promise
+ * 在包含调用者那次修改的保存结束后才兑现；上一次保存失败不影响下一次。
+ */
+let lastSave: Promise<void> = Promise.resolve();
+let queuedSave: Promise<void> | null = null;
+
+function queueSave(): Promise<void> {
+  if (queuedSave) return queuedSave;
+  const run = async () => {
+    queuedSave = null;
+    await saveAppSettings(useSettingsStore.getState().settings);
+  };
+  queuedSave = lastSave.then(run, run);
+  lastSave = queuedSave;
+  return queuedSave;
+}
+
 export const useSettingsStore = create<SettingsState & SettingsActions>(
   (set, get) => ({
     settings: createDefaultAppSettings(),
@@ -65,7 +88,7 @@ export const useSettingsStore = create<SettingsState & SettingsActions>(
       const next = produce(get().settings, updater);
       set({ settings: next });
       if (get().hydrated) {
-        await saveAppSettings(next);
+        await queueSave();
       }
     },
 

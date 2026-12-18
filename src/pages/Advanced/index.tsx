@@ -188,7 +188,7 @@ function CoreTab() {
   });
 
   const clear = useMutation({
-    mutationFn: clearConfigOverride,
+    mutationFn: () => clearConfigOverride(),
     onSuccess: () => {
       patchOverride({ raw: "" });
       setDraft(null);

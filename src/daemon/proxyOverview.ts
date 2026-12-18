@@ -4,9 +4,7 @@ import type { ProxyOverview } from "../types/app";
 /**
  * daemon 的 `Group` → 代理页的视图模型。
  *
- * 这个函数就是整个 Clash 翻译层的替代品：以前 Rust 把 boxdd 的组数据重排成
- * 一份**假装是 Clash `/proxies` 响应**的结构（`daemon_control.rs`），一半字段
- * 是硬造的空值。现在只有这么一段，做的都是显示层该做的取舍，而且看得见。
+ * 做的都是显示层该做的取舍，不凭空造字段。
  *
  * 单独成文件是为了能测 —— `groupsStream.ts` 顶层就要建订阅。
  */

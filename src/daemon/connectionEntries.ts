@@ -84,8 +84,10 @@ function toEntry(connection: Connection): ConnectionEntry {
  *
  * UPDATE 事件**不带** `connection` 载荷 —— 上游 `buildTrafficUpdates` 只在
  * NEW 时填它，UPDATE 分支只带 `uplinkDelta`/`downlinkDelta`。原来的 Rust 实现
- * 一度因为「没有 connection 就 return」而把每一条增量都丢掉，导致速度恒为 0；
- * 那个 bug 的修法（就地累加）在这里保留下来，并且现在是唯一一份实现。
+ * 一度因为「没有 connection 就 return」而把每一条增量都丢掉，导致速度恒为 0。
+ *
+ * 累加时换上一个新对象，不改旧的：旧对象已经交给 store 了，而暂停期间这里仍在
+ * 累加 —— 就地改的话，定住的画面一重绘（比如敲一下搜索）数字就变了。
  */
 export function applyEvent(
   active: Map<string, ConnectionEntry>,
@@ -115,13 +117,16 @@ export function applyEvent(
     return;
   }
 
-  // UPDATE：只有增量，就地累加到已有条目上。
+  // UPDATE：只有增量，累加到已有条目上。
   const existing = active.get(event.id);
   if (!existing) return;
   const down = event.downlinkDelta > 0n ? Number(event.downlinkDelta) : 0;
   const up = event.uplinkDelta > 0n ? Number(event.uplinkDelta) : 0;
-  existing.download += down;
-  existing.upload += up;
-  existing.downloadSpeed = down;
-  existing.uploadSpeed = up;
+  active.set(event.id, {
+    ...existing,
+    download: existing.download + down,
+    upload: existing.upload + up,
+    downloadSpeed: down,
+    uploadSpeed: up,
+  });
 }

@@ -7,6 +7,7 @@ import {
   awaitGroupDelays,
   awaitNodeDelay,
   closeConnectionsByGroup,
+  DELAY_FAILED,
 } from "../daemon/proxyActions";
 import { toast } from "../hooks/useToast";
 import { useSettingsStore } from "./settingsStore";
@@ -149,7 +150,7 @@ export const useProxyStore = create<ProxyState & ProxyActions>((set, get) => ({
         errorMessage: null,
       }));
 
-      if (typeof delay === "number" && delay >= 0) {
+      if (delay > 0) {
         toast.success(`${proxyName}: ${delay} ms`);
       } else {
         // 超时既不是成功也不是错误 —— 节点不通是常态，不值得一条红色提示。
@@ -159,7 +160,7 @@ export const useProxyStore = create<ProxyState & ProxyActions>((set, get) => ({
       toast.error(`Failed to test node latency: ${getErrorMessage(error)}`);
       set((s) => ({
         overview: withDelays(s.overview, (_, node) =>
-          node === proxyName ? -1 : undefined,
+          node === proxyName ? DELAY_FAILED : undefined,
         ),
       }));
     } finally {
@@ -197,17 +198,18 @@ export const useProxyStore = create<ProxyState & ProxyActions>((set, get) => ({
 
       const results = await awaitGroupDelays(proxyGroup, nodes);
 
-      // 没测出来的节点填 -1：留着旧延迟等于显示一个已经不成立的数字。
+      // 没测出来的节点算失败：留着旧延迟等于显示一个已经不成立的数字。
       set((s) => ({
         overview: withDelays(s.overview, (group, node) =>
-          group === proxyGroup ? (results[node] ?? -1) : undefined,
+          group === proxyGroup ? (results[node] ?? DELAY_FAILED) : undefined,
         ),
         errorMessage: null,
       }));
 
-      toast.success(
-        `${proxyGroup}: tested ${Object.keys(results).length} nodes`,
-      );
+      const reachable = nodes.filter((node) => results[node] > 0).length;
+      const summary = `${proxyGroup}: ${reachable} of ${nodes.length} nodes reachable`;
+      if (reachable > 0) toast.success(summary);
+      else toast.info(summary);
     } catch (error) {
       toast.error(`Failed to test group latency: ${getErrorMessage(error)}`);
     } finally {

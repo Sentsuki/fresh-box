@@ -83,6 +83,44 @@ describe("updateSettings", () => {
     expect(written.connections.visible_columns.length).toBeGreaterThan(0);
   });
 
+  it("上一次还没存完就不发下一次，期间的修改合并成最新的一份", async () => {
+    // 两个保存同时在途的话，旧的那份可能后写完，把新值盖掉。
+    await useSettingsStore.getState().hydrate();
+    let finishFirst = () => {};
+    saveAppSettings.mockImplementationOnce(
+      () => new Promise((resolve) => (finishFirst = () => resolve(null))),
+    );
+    const store = useSettingsStore.getState();
+
+    const first = store.setThemeMode("dark");
+    await vi.waitFor(() => expect(saveAppSettings).toHaveBeenCalledTimes(1));
+    const second = store.setThemeMode("light");
+    const third = store.setLogTypeFilter("error");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(saveAppSettings).toHaveBeenCalledTimes(1);
+
+    finishFirst();
+    await Promise.all([first, second, third]);
+
+    expect(saveAppSettings).toHaveBeenCalledTimes(2);
+    const written = saveAppSettings.mock.calls[1][0];
+    expect(written.settings.theme_mode).toBe("light");
+    expect(written.logs.type_filter).toBe("error");
+  });
+
+  it("一次保存失败会报给调用者，但不挡住后面的保存", async () => {
+    await useSettingsStore.getState().hydrate();
+    saveAppSettings.mockRejectedValueOnce(new Error("disk full"));
+    const store = useSettingsStore.getState();
+
+    await expect(store.setThemeMode("dark")).rejects.toThrow("disk full");
+    await store.setLogTypeFilter("error");
+
+    const written = saveAppSettings.mock.calls[1][0];
+    expect(written.settings.theme_mode).toBe("dark");
+    expect(written.logs.type_filter).toBe("error");
+  });
+
   it("每次修改产出的是新对象，不就地改上一份", async () => {
     // zustand 靠引用相等判断要不要重渲染；就地改的话页面不会更新。
     await useSettingsStore.getState().hydrate();

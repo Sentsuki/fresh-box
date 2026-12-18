@@ -61,6 +61,7 @@ const EXPOSED: &[(&str, &str)] = &[
     ("daemon.StartedService", "CloseConnection"),
     ("daemon.StartedService", "CloseAllConnections"),
     ("daemon.StartedService", "SubscribeLog"),
+    ("daemon.StartedService", "ClearLogs"),
     // ── 诊断页的连通性测试 ────────────────────────────────────────
     ("daemon.StartedService", "StartNetworkQualityTest"),
     ("daemon.StartedService", "StartSTUNTest"),

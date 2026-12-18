@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { startedService } from "../daemon/clients";
 import { useTrafficStore } from "./useTrafficStream";
 import {
+  publishConnections,
   startConnectionsStream,
   stopConnectionsStream,
 } from "../daemon/connectionsStream";
@@ -373,6 +374,8 @@ export function useConnectionsStream() {
 
   const togglePause = useCallback(() => {
     useConnectionsStore.getState().setIsPaused(!isPaused);
+    // 恢复时立刻补上暂停期间攒下的变化（暂停时这是空操作）。
+    publishConnections();
   }, [isPaused]);
 
   const closeAll = useCallback(async () => {

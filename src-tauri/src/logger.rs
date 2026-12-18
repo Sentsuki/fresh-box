@@ -153,19 +153,33 @@ pub fn install_panic_hook() {
     }));
 }
 
+/// 应用起不来时告诉用户为什么 —— release 版没有控制台，不弹窗的话就是「双击了
+/// 没反应」。弹窗期间后台的日志线程也有时间把错误写进文件。
+pub fn show_startup_error(what: &str, error: &dyn std::fmt::Display) {
+    let logs = crate::config::paths::get_log_dir()
+        .map(|dir| format!("\n\nLogs are in:\n{}", dir.display()))
+        .unwrap_or_default();
+    show_error_dialog(&format!(
+        "fresh-box could not start.\n\n{what}\n\n{error}{logs}"
+    ));
+}
+
+fn show_crash_dialog(reason: &str, log_path: &std::path::Path) {
+    show_error_dialog(&format!(
+        "fresh-box has stopped unexpectedly and needs to close.\n\n{reason}\n\nCrash details were saved to:\n{}",
+        log_path.display()
+    ));
+}
+
 /// Best-effort, deliberately independent of whether Tauri/the webview is in
 /// any usable state — a raw `MessageBoxW` needs no window handle and pumps
 /// its own tiny message loop, so it still works when called from a
 /// background thread, or before/after the app's own windows exist.
 #[cfg(target_os = "windows")]
-fn show_crash_dialog(reason: &str, log_path: &std::path::Path) {
+fn show_error_dialog(message: &str) {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MB_TOPMOST, MessageBoxW};
     use windows::core::HSTRING;
 
-    let message = format!(
-        "fresh-box has stopped unexpectedly and needs to close.\n\n{reason}\n\nCrash details were saved to:\n{}",
-        log_path.display()
-    );
     let text = HSTRING::from(message);
     let caption = HSTRING::from("fresh-box");
     unsafe {
@@ -174,4 +188,4 @@ fn show_crash_dialog(reason: &str, log_path: &std::path::Path) {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn show_crash_dialog(_reason: &str, _log_path: &std::path::Path) {}
+fn show_error_dialog(_message: &str) {}

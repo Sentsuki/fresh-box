@@ -4,6 +4,7 @@ import type { LogEntry, LogLevel } from "../types/app";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useToast } from "./useToast";
 import { loadPriorityConfig } from "../services/api";
+import { getErrorMessage } from "../services/tauri";
 import { startedService } from "../daemon/clients";
 import {
   createStreamController,
@@ -96,9 +97,19 @@ function appendEntry(level: ProtoLogLevel, message: string) {
 const controller = createStreamController({
   subscribe: (signal) => startedService.subscribeLog({}, { signal }),
   onMessage: (log) => {
+    // `reset` = 「下面是完整历史，把手上的扔掉」。每次订阅的第一帧都带着它，
+    // 所以流断线重连时不处理的话，整段历史会在页面上再出现一遍。
+    //
+    // 暂停时整帧跳过：用户停下来就是为了看眼前这些，不能从眼皮底下清掉。
+    if (log.reset) {
+      if (useLogsStore.getState().isPaused) return;
+      useLogsStore.setState({ logs: [], _buffer: [] });
+    }
     for (const message of log.messages) {
       appendEntry(message.level, message.message);
     }
+    // 立刻落进可见列表，不等 100 ms 的节拍 —— 否则重连会让页面空白闪一下。
+    if (log.reset) useLogsStore.getState().flushBuffer();
   },
   onStatus: (status) => {
     // `disabled` 是配置状态，不该被流的生命周期覆盖掉 —— 它一直挂到用户改配置
@@ -111,8 +122,6 @@ const controller = createStreamController({
 export async function startLogsStream() {
   // 日志是否输出由 fresh-box 自己的 priority config 决定（host 域的设置），
   // 关掉时 daemon 那条流会一直是空的，订阅它没有意义也没法给用户解释。
-  // 以前这个判断在 Rust 的 `start_logs_stream` 里，现在归调用方 —— 前端本来
-  // 就有读这份配置的命令。
   try {
     const priority = await loadPriorityConfig();
     if (priority.log.disabled) {
@@ -160,7 +169,7 @@ export function useLogsStream() {
   const typeFilter = useSettingsStore((s) => s.settings.logs.type_filter);
   const setLogTypeFilter = useSettingsStore((s) => s.setLogTypeFilter);
 
-  const { success, info } = useToast();
+  const { success, error, info } = useToast();
 
   // Flush the buffer into reactive state every 100 ms.
   useEffect(() => {
@@ -193,10 +202,17 @@ export function useLogsStream() {
     [logs],
   );
 
-  const clearLogs = useCallback(() => {
+  const clearLogs = useCallback(async () => {
     clearLogsState();
-    success("Logs cleared");
-  }, [clearLogsState, success]);
+    // daemon 自己也留着一份历史，每次订阅都会整段重发 —— 只清页面的话，窗口
+    // 关掉再打开，刚清掉的日志又全回来了。
+    try {
+      await startedService.clearLogs({});
+      success("Logs cleared");
+    } catch (err) {
+      error(`Failed to clear logs: ${getErrorMessage(err)}`);
+    }
+  }, [clearLogsState, success, error]);
 
   const downloadLogs = useCallback(() => {
     if (logs.length === 0) {

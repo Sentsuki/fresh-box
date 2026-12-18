@@ -197,7 +197,7 @@ mod tests {
         // 白名单是显式的，所以「它有多大」本身就是一个值得钉住的事实：
         // 数字变了，就该有人在 review 里解释为什么。
         let exposed: Vec<_> = METHODS.iter().filter(|e| e.exposed).collect();
-        assert_eq!(exposed.len(), 15, "exposed surface changed — intentional?");
+        assert_eq!(exposed.len(), 16, "exposed surface changed — intentional?");
         for entry in exposed {
             assert!(
                 entry.service == "daemon.StartedService"

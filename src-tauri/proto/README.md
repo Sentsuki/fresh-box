@@ -1,6 +1,6 @@
 # vendored proto
 
-`sing-box-daemon.exe`（boxdd）的 gRPC 接口，从 `sing-box-1.14.0` 手工裁剪而来：
+`sing-box-daemon.exe`（boxdd）的 gRPC 接口，从 `sing-box-1.14.10` 手工裁剪而来：
 
 | 这里的文件 | 上游 |
 | --- | --- |
@@ -19,7 +19,7 @@
 什么。
 
 **第二层：vendor 了但不给前端。** 进了方法表不等于 webview 能调，那由
-`build.rs` 的 `EXPOSED` 白名单决定（目前 15 条）。`DesktopService` 和
+`build.rs` 的 `EXPOSED` 白名单决定（目前 16 条）。`DesktopService` 和
 `ManagedService` 整个不对前端开放，它们的能力走 host 域的命令。理由见
 `EXPOSED` 自己的文档注释。
 
@@ -54,7 +54,7 @@
 （`openURL`）—— 官方客户端的 `main/notifications.ts` 就是拿这三样做的：同键
 重发替换旧的、收到 cancel 关掉、点击打开 URL。
 
-但 1.14.0 里构造 `adapter.Notification{}` 的地方**只有两处**，都在 Tailscale
+但 1.14.10 里构造 `adapter.Notification{}` 的地方**只有两处**，都在 Tailscale
 里：`protocol/tailscale/endpoint.go`（需要重新登录，`openURL` 是认证页）和
 `protocol/tailscale/taildrop.go`（文件收发进展，`openURL` 是
 `sing-box:taildrop?...` 深链）。Windows 上 `UsePlatformNotification()` 无条件
@@ -87,17 +87,20 @@
   代理设置。加回来意味着要处理两种接管模式并存时的全部状态组合（谁优先、
   切换时怎么收尾、崩溃后谁负责还原系统设置），那是产品决定，不是接一个 RPC。
 - `DesktopService.GetSecuritySettings` / `SetInsecureModeEnabled` ——
-  insecure 模式关掉 TLS 校验。一个能从 UI 打开的「不验证证书」开关，代价
-  远大于它的用处。
+  insecure 模式放开 daemon 的安全限制：允许配置访问工作目录以外的文件，以及
+  使用 Tor 出站、Tailscale SSH 服务器、OpenConnect 外部脚本、NTP 改系统时间。
+  daemon 以特权身份跑，一个能从 UI 打开的「解除限制」开关，代价远大于它的用处。
+  （注意 daemon 拒绝这类配置时，报错会让用户去 `Settings - Core - Insecure Mode`
+  打开它，而 fresh-box 没有这个页面。）
 - `ManagedService.TriggerDebugCrash` / `TriggerOOMReport` —— 上游用来自测崩溃
   报告链路的调试入口。真要测就用 `sing-box-daemon.exe` 命令行。
 - `DesktopService.SetLocale` —— 界面只有英文，没有 i18n 层；接了也无处可传。
   真要做多语言时，这条和前端的 i18n 一起加。
-- `DesktopService.GenerateConfigSchema` —— 给完整配置编辑器做 schema 补全用的。
+- `ApplicationService.GenerateConfigSchema` —— 给完整配置编辑器做 schema 补全用的。
   Advanced 页只有一份**部分**覆盖层，没有完整编辑器。（同理
   `ApplicationService.FormatConfig` 虽然 vendor 了，但对部分覆盖层用是错的 ——
   见 `src/daemon/clients.ts` 的说明。）
-- `DesktopService.ArchiveReport` —— 报告导出走
+- `ApplicationService.ArchiveReport` —— 报告导出走
   `Export{Crash,OOM,Power}Report`，它们各自返回打好包的归档；`ArchiveReport`
   是另一条上游自己用的路径。
 
@@ -117,7 +120,7 @@
 
 ## 加回一条
 
-1. 从 `sing-box-1.14.0` 对应文件里把 `rpc` 那行（以及它用到的 message）抄进来，
+1. 从 `sing-box-1.14.10` 对应文件里把 `rpc` 那行（以及它用到的 message）抄进来，
    保持这里的一行一条格式 —— `build.rs` 的 `parse_proto` 是逐行扫的。
 2. `pnpm gen:proto` 重新生成前端 stub。
 3. 前端要直接调的话，在 `build.rs` 的 `EXPOSED` 里加一行；先读那份文档注释，

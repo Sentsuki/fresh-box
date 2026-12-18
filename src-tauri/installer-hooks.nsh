@@ -108,7 +108,34 @@
   Pop $0
 !macroend
 
+; Turns "launch at startup" on at the end of every install, whatever it was
+; set to before.
+;
+; Autostart lives only in the HKCU Run key (see `commands::app` on the Rust
+; side), and Tauri's uninstaller deletes that value. The installer's
+; "Uninstall before installing" option runs that uninstaller, so what looks
+; like an upgrade used to switch autostart off silently. Having it on by
+; default was chosen over remembering the old state: simpler, at the cost
+; of re-enabling it for someone who had turned it off.
+;
+; Not in /UPDATE mode: in-app updates never go through the uninstaller, so
+; the setting survives and is left as the user has it.
+;
+; Writes what `tauri-plugin-autostart` writes, so the switch in Settings
+; sees and controls the same entry; `--autostart` must match
+; `AUTOSTART_ARG` in src/lib.rs. Task Manager's own disabled flag
+; (StartupApproved\Run) is left alone, so an entry turned off there stays off.
+!macro FRESHBOX_ENABLE_AUTOSTART
+  ${If} $UpdateMode <> 1
+    DetailPrint "Enabling launch at startup..."
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}" '"$INSTDIR\${MAINBINARYNAME}.exe" --autostart'
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
+  ; Before the service registration, which can abort the install.
+  !insertmacro FRESHBOX_ENABLE_AUTOSTART
+
   ; `service install` both creates a fresh service and updates an existing
   ; one in place (new exe path/args, then stop + start) — see
   ; `serviceInstall` in cmd_service_windows.go upstream — so this is the
@@ -168,6 +195,12 @@
     DetailPrint "Deleting sing-box-daemon data (C:\ProgramData\sing-box-daemon)..."
     RMDir /r "C:\ProgramData\sing-box-daemon"
   ${EndIf}
+
+  ; Output of the last elevated service command, written at runtime (see
+  ; `config::get_elevated_log_dir` on the Rust side), so the template's
+  ; file list doesn't know about it and `$INSTDIR` would be left behind.
+  ; Only administrators can write here, so a recursive delete is safe.
+  RMDir /r "$INSTDIR\elevated"
 
   ; %LOCALAPPDATA%\fresh-box (subscriptions/settings) is handled in
   ; NSIS_HOOK_POSTUNINSTALL below, not here: this hook runs *before* the

@@ -42,6 +42,9 @@ export default function Profiles() {
   const [isAddSubOpen, setIsAddSubOpen] = useState(false);
   const [newSubUrl, setNewSubUrl] = useState("");
   const [urlError, setUrlError] = useState("");
+  // 和开关分开存：关闭动画期间弹窗里还得有名字可显示。
+  const [deleteTarget, setDeleteTarget] = useState<ProfileEntry | null>(null);
+  const [isDeleteOpen, setIsDeleteOpen] = useState(false);
 
   const {
     initializeConfigs,
@@ -76,20 +79,29 @@ export default function Profiles() {
       setUrlError("Please enter a valid URL");
       return;
     }
-    await addSubscription(newSubUrl);
+    // 没加上就留着弹窗和地址，让用户改了再试。
+    if (!(await addSubscription(newSubUrl))) return;
     setIsAddSubOpen(false);
     setNewSubUrl("");
     setUrlError("");
   }
 
-  /** 名字和地址分两条命令存，只发真正改了的那条。 */
+  /**
+   * 名字和地址分两条命令存，只发真正改了的那条。
+   *
+   * 返回 `false` = 没存上（重名、新地址抓不下来或内容不合法），表单要留着让
+   * 用户改。
+   */
   async function saveEdits(
     profile: ProfileEntry,
     name: string,
     url: string | null,
-  ) {
-    if (name && name !== profile.name) await renameConfig(profile.id, name);
-    if (url && url !== profile.url) await editSubscription(profile.id, url);
+  ): Promise<boolean> {
+    if (name && name !== profile.name) {
+      if (!(await renameConfig(profile.id, name))) return false;
+    }
+    if (url && url !== profile.url) return editSubscription(profile.id, url);
+    return true;
   }
 
   const renderCard = (profile: ProfileEntry) => (
@@ -99,9 +111,12 @@ export default function Profiles() {
       selected={selectedProfileId === profile.id}
       onSelect={() => void selectConfig(profile)}
       onOpen={() => void openConfigFile(profile.id)}
-      onDelete={() => void deleteConfig(profile.id)}
+      onDelete={() => {
+        setDeleteTarget(profile);
+        setIsDeleteOpen(true);
+      }}
       onExport={() => void exportProfileFile(profile.id, profile.name)}
-      onSave={(name, url) => void saveEdits(profile, name, url)}
+      onSave={(name, url) => saveEdits(profile, name, url)}
       onUpdate={() => updateSubscription(profile.id)}
       onSetAutoUpdate={(enabled, minutes) =>
         void setAutoUpdate(profile.id, enabled, minutes)
@@ -198,6 +213,38 @@ export default function Profiles() {
         </div>
       </Dialog>
 
+      <Dialog
+        isOpen={isDeleteOpen}
+        onClose={() => setIsDeleteOpen(false)}
+        title="Delete Profile"
+        icon={<DeleteRegular />}
+        description={
+          deleteTarget?.url
+            ? "This removes the subscription and its downloaded config."
+            : "This removes fresh-box's copy of the config. The file you imported it from is not touched."
+        }
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setIsDeleteOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                setIsDeleteOpen(false);
+                if (deleteTarget) void deleteConfig(deleteTarget.id);
+              }}
+            >
+              Delete
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm font-semibold break-all text-(--wb-text-primary)">
+          {deleteTarget?.name}
+        </p>
+      </Dialog>
+
       <div className="flex flex-col gap-8">
         <SettingGroup title="Remote Subscriptions">
           <ProfileGrid
@@ -245,8 +292,8 @@ interface ProfileCardProps {
   onOpen: () => void;
   onDelete: () => void;
   onExport: () => void;
-  /** 编辑表单的保存。本地文件没有地址，`url` 恒为 `null`。 */
-  onSave: (name: string, url: string | null) => void;
+  /** 编辑表单的保存。本地文件没有地址，`url` 恒为 `null`。`false` = 没存上。 */
+  onSave: (name: string, url: string | null) => Promise<boolean>;
   /** 下面两个只有订阅才会用到。 */
   onUpdate: () => Promise<boolean>;
   onSetAutoUpdate: (enabled: boolean, intervalMinutes?: number) => void;
@@ -275,9 +322,8 @@ function ProfileCard({
       <ProfileEditForm
         profile={profile}
         onCancel={() => setEditing(false)}
-        onSave={(name, url) => {
-          onSave(name, url);
-          setEditing(false);
+        onSave={async (name, url) => {
+          if (await onSave(name, url)) setEditing(false);
         }}
       />
     );
@@ -395,18 +441,28 @@ function ProfileEditForm({
 }: {
   profile: ProfileEntry;
   onCancel: () => void;
-  onSave: (name: string, url: string | null) => void;
+  onSave: (name: string, url: string | null) => Promise<void>;
 }) {
   const isSubscription = !!profile.url;
   const [nameInput, setNameInput] = useState(profile.name);
   const [urlInput, setUrlInput] = useState(profile.url ?? "");
 
-  const save = () =>
-    onSave(nameInput.trim(), isSubscription ? urlInput.trim() : null);
+  // 换地址会当场抓一次订阅，最长要 30 秒。
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onSave(nameInput.trim(), isSubscription ? urlInput.trim() : null);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") save();
-    else if (e.key === "Escape") onCancel();
+    if (e.key === "Enter") void save();
+    else if (e.key === "Escape" && !saving) onCancel();
   };
 
   return (
@@ -435,6 +491,7 @@ function ProfileEditForm({
           variant="ghost"
           icon={<DismissRegular />}
           onClick={onCancel}
+          disabled={saving}
         >
           Cancel
         </Button>
@@ -442,7 +499,8 @@ function ProfileEditForm({
           size="sm"
           variant="accent"
           icon={<SaveRegular />}
-          onClick={save}
+          onClick={() => void save()}
+          loading={saving}
         >
           Save
         </Button>

@@ -3,12 +3,10 @@ import { useSingboxStore } from "../stores/singboxStore";
 /**
  * 每条数据流共用的「跟着 sing-box 运行状态起停」控制器。
  *
- * 这段逻辑原来在 Rust 的 `services::streams::run_with_reconnect` 里。搬到前端
- * 之后语义完全一样，只是判断依据从 Rust 的 `ConnectionPhase` watch 换成了
- * `useSingboxStore.isRunning`（它本身也是同一个相位推过来的），而订阅由前端
- * 直接向 daemon 建立，中间不再经过任何形状转换。
+ * 判断依据是 `useSingboxStore.isRunning`（由 Rust 的 `ConnectionPhase` 推过来），
+ * 订阅由前端直接向 daemon 建立，中间不经过任何形状转换。
  *
- * 状态机保持和以前一致，页面上的 `streamStatus` 语义不用改：
+ * 页面上 `streamStatus` 的含义：
  *   connecting   sing-box 没在跑，等它起来
  *   connected    订阅已建立
  *   error        订阅自己断了，但 sing-box 还在跑（管道抖动之类）

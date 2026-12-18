@@ -22,6 +22,7 @@ const awaitNodeDelay = vi.fn(async () => 42);
 const awaitGroupDelays = vi.fn(async () => ({}) as Record<string, number>);
 const closeConnectionsByGroup = vi.fn(async () => {});
 vi.mock("../daemon/proxyActions", () => ({
+  DELAY_FAILED: -1,
   awaitNodeDelay: (...a: unknown[]) => awaitNodeDelay(...(a as [])),
   awaitGroupDelays: (...a: unknown[]) => awaitGroupDelays(...(a as [])),
   closeConnectionsByGroup: (...a: unknown[]) =>
@@ -227,7 +228,17 @@ describe("testGroupDelay", () => {
     const nodes = nodesOf();
     expect(nodes.find((n) => n.name === "a")?.delay).toBe(11);
     expect(nodes.find((n) => n.name === "b")?.delay).toBe(-1);
-    expect(toasts.success).toEqual(["manual: tested 1 nodes"]);
+    expect(toasts.success).toEqual(["manual: 1 of 2 nodes reachable"]);
+  });
+
+  it("测失败的节点不算进可用数，一个都不通就不报成功", async () => {
+    useProxyStore.getState().setOverview(overview(50));
+    awaitGroupDelays.mockResolvedValueOnce({ a: -1, b: -1 });
+    await useProxyStore.getState().testGroupDelay("manual");
+
+    expect(nodesOf().map((n) => n.delay)).toEqual([-1, -1]);
+    expect(toasts.info).toEqual(["manual: 0 of 2 nodes reachable"]);
+    expect(toasts.success).toHaveLength(0);
   });
 
   it("测试期间标出正在测的节点，结束后清掉", async () => {

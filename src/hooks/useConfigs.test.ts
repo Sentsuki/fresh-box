@@ -98,7 +98,11 @@ beforeEach(() => {
   dialog.saveResult = "C:/out.bpf";
   startService.mockClear();
   useConfigStore.setState({ profiles: [], pendingOperation: false });
-  useSingboxStore.setState({ isRunning: false, pendingOperation: false });
+  useSingboxStore.setState({
+    isRunning: false,
+    pendingOperation: false,
+    connectionPhase: { phase: "connecting" },
+  });
   selectProfile(null);
   api.listProfiles = async () => [];
 });
@@ -200,6 +204,39 @@ describe("订阅", () => {
     expect(toasts.warning).toHaveLength(0);
   });
 
+  it("改地址成功后用后端返回的列表，并报告成功", async () => {
+    useConfigStore.setState({ profiles: [profile("sub", "https://x/old")] });
+    api.editSubscriptionUrl = async () => [profile("sub", "https://x/new")];
+
+    const { result: hook } = renderHook(() => useConfigs());
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await hook.current.editSubscription("sub", "https://x/new");
+    });
+
+    expect(saved).toBe(true);
+    expect(useConfigStore.getState().profiles[0].url).toBe("https://x/new");
+  });
+
+  it("新地址抓不下来时保留原地址，并告诉表单没存上", async () => {
+    // 后端改地址时会立即抓一次，失败就整个不生效。表单靠这个 `false` 决定
+    // 不关闭 —— 否则用户刚输入的地址就丢了。
+    useConfigStore.setState({ profiles: [profile("sub", "https://x/old")] });
+    api.editSubscriptionUrl = async () => {
+      throw new Error("HTTP error 404");
+    };
+
+    const { result: hook } = renderHook(() => useConfigs());
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await hook.current.editSubscription("sub", "https://x/bad");
+    });
+
+    expect(saved).toBe(false);
+    expect(toasts.error[0]).toContain("404");
+    expect(useConfigStore.getState().profiles[0].url).toBe("https://x/old");
+  });
+
   it("空 URL 直接拒绝", async () => {
     const spy = vi.fn(async () => result([]));
     api.addSubscription = spy;
@@ -252,6 +289,30 @@ describe("订阅", () => {
     expect(startService).toHaveBeenCalledWith({ reload: true });
   });
 
+  it("托盘发起的启动还没完成时换配置，也要重载", async () => {
+    useSingboxStore.setState({
+      connectionPhase: {
+        phase: "connected",
+        status: { state: "starting", errorMessage: "" },
+      },
+    });
+    const { result: hook } = renderHook(() => useConfigs());
+    await act(() => hook.current.selectConfig(profile("b")));
+
+    expect(startService).toHaveBeenCalledWith({ reload: true });
+  });
+
+  it("窗口里有启停在途时只改选中项，收尾交给 startService", async () => {
+    useSingboxStore.setState({ isRunning: true, pendingOperation: true });
+    const { result: hook } = renderHook(() => useConfigs());
+    await act(() => hook.current.selectConfig(profile("b")));
+
+    expect(startService).not.toHaveBeenCalled();
+    expect(
+      useSettingsStore.getState().settings.profiles.selected_profile_id,
+    ).toBe("b");
+  });
+
   it("本地文件没有 URL，刷新直接拒绝", async () => {
     useConfigStore.setState({ profiles: [profile("local")] });
     const spy = vi.fn(async () => result([]));
@@ -290,6 +351,31 @@ describe("改名与选中项", () => {
     expect(
       useSettingsStore.getState().settings.profiles.selected_profile_id,
     ).toBe("a");
+  });
+
+  it("重名或改名失败都告诉表单没存上", async () => {
+    useConfigStore.setState({ profiles: [profile("a"), profile("b")] });
+    api.renameProfile = async () => {
+      throw new Error("disk full");
+    };
+    const { result: hook } = renderHook(() => useConfigs());
+    await act(async () => {
+      expect(await hook.current.renameConfig("a", "b")).toBe(false);
+      expect(await hook.current.renameConfig("a", "c")).toBe(false);
+    });
+  });
+
+  it("能不能删由后端说了算：选中的那份不一定是正在跑的", async () => {
+    useConfigStore.setState({ profiles: [profile("a"), profile("b")] });
+    selectProfile("a");
+    useSingboxStore.setState({ isRunning: true });
+    const spy = vi.fn(async () => [profile("b")]);
+    api.deleteProfile = spy;
+
+    const { result: hook } = renderHook(() => useConfigs());
+    await act(() => hook.current.deleteConfig("a"));
+
+    expect(spy).toHaveBeenCalled();
   });
 
   it("当前选中项没了就回退到第一个", async () => {

@@ -9,7 +9,7 @@ import { createStreamController } from "./subscription";
  *
  * 为什么这样反而更轻：daemon 每秒只送**增量**（`buildTrafficUpdates` 只为
  * 新建的、有流量的、刚停止流量的连接生成事件），而原来的 Rust 实现每秒把
- * **全部**连接打包成 JSON 发过来（`streams.rs` 的 `build_frame`）——2000 条
+ * **全部**连接打包成 JSON 发过来 ——2000 条
  * 连接约 1 MB，前端还要在主线程上 `JSON.parse` 它。现在过界的是那几十条增量，
  * 累加是几十次 Map 操作，微秒级。
  *
@@ -37,6 +37,40 @@ const MAX_CLOSED = 1000;
 let active = new Map<string, ConnectionEntry>();
 let closed: ConnectionEntry[] = [];
 
+/**
+ * 把累加表的当前状态推给 store。
+ *
+ * 暂停只挡住这一步，不挡累加：daemon 送的是增量，丢掉一帧就再也补不回来 ——
+ * 恢复之后已关闭的连接会永远留在列表里，暂停期间新建的永远不出现。恢复时由
+ * `togglePause` 主动调一次，不等下一帧：没有流量时下一帧不知道什么时候来。
+ */
+export function publishConnections() {
+  const store = useConnectionsStore.getState();
+  if (store.isPaused) return;
+
+  const entries = [...active.values()];
+  let totalDownloadSpeed = 0;
+  let totalUploadSpeed = 0;
+  for (const entry of entries) {
+    totalDownloadSpeed += entry.downloadSpeed;
+    totalUploadSpeed += entry.uploadSpeed;
+  }
+
+  store.setFrame({
+    connections: entries,
+    // store 拿到的必须是一份快照：下一帧会继续原地改 `closed`，直接把它
+    // 递过去等于让 React 拿到一个会背着它变的数组。
+    closed: [...closed],
+    totalDownloadSpeed,
+    totalUploadSpeed,
+  });
+}
+
+/** 此刻真正活跃的连接 —— 不受页面暂停影响，给「关掉某组的连接」这类动作用。 */
+export function currentConnections(): ConnectionEntry[] {
+  return [...active.values()];
+}
+
 const controller = createStreamController({
   subscribe: (signal) =>
     startedService.subscribeConnections(
@@ -44,9 +78,6 @@ const controller = createStreamController({
       { signal },
     ),
   onMessage: (frame) => {
-    const store = useConnectionsStore.getState();
-    if (store.isPaused) return;
-
     if (frame.reset) {
       active.clear();
     }
@@ -58,23 +89,7 @@ const controller = createStreamController({
       // `unshift`，所以砍掉的是最旧的那些。
       closed.length = MAX_CLOSED;
     }
-
-    const entries = [...active.values()];
-    let totalDownloadSpeed = 0;
-    let totalUploadSpeed = 0;
-    for (const entry of entries) {
-      totalDownloadSpeed += entry.downloadSpeed;
-      totalUploadSpeed += entry.uploadSpeed;
-    }
-
-    store.setFrame({
-      connections: entries,
-      // store 拿到的必须是一份快照：下一帧会继续原地改 `closed`，直接把它
-      // 递过去等于让 React 拿到一个会背着它变的数组。
-      closed: [...closed],
-      totalDownloadSpeed,
-      totalUploadSpeed,
-    });
+    publishConnections();
   },
   onStatus: (status) => {
     useConnectionsStore.getState().setStreamStatus(status);

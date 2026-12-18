@@ -13,7 +13,6 @@ use crate::store::Store;
 use tauri::State;
 
 #[tauri::command]
-#[specta::specta]
 pub async fn enable_config_override(store: State<'_, Store>) -> Result<(), CommandError> {
     store
         .run_blocking(crate::config::config_override::enable_config_override_inner)
@@ -21,7 +20,6 @@ pub async fn enable_config_override(store: State<'_, Store>) -> Result<(), Comma
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn disable_config_override(store: State<'_, Store>) -> Result<(), CommandError> {
     store
         .run_blocking(crate::config::config_override::disable_config_override_inner)
@@ -29,7 +27,6 @@ pub async fn disable_config_override(store: State<'_, Store>) -> Result<(), Comm
 }
 
 #[tauri::command]
-#[specta::specta]
 /// 覆盖层以 **JSON 文本**过界，不是 `serde_json::Value`。
 ///
 /// 两个理由：前端本来就把它当文本编辑（`rawJson` 就是编辑器里那个字符串），
@@ -59,7 +56,6 @@ pub async fn save_config_override(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn clear_config_override(store: State<'_, Store>) -> Result<(), CommandError> {
     store
         .run_blocking(crate::config::config_override::clear_config_override_inner)
@@ -67,7 +63,6 @@ pub async fn clear_config_override(store: State<'_, Store>) -> Result<(), Comman
 }
 
 #[tauri::command]
-#[specta::specta]
 /// 返回覆盖层的 JSON 文本（见 `save_config_override` 里为什么是文本）。
 pub async fn load_config_override(store: State<'_, Store>) -> Result<String, CommandError> {
     store
@@ -80,7 +75,6 @@ pub async fn load_config_override(store: State<'_, Store>) -> Result<String, Com
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn is_config_override_enabled(store: State<'_, Store>) -> Result<bool, CommandError> {
     store
         .run_blocking(crate::config::config_override::is_config_override_enabled_inner)

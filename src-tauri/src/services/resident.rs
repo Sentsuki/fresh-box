@@ -1,6 +1,6 @@
 // resident.rs — Rust 自己作为 daemon 客户端所需的常驻状态。
 //
-// 为什么需要它：关闭主窗口会**销毁** webview（见 `main.rs` 的
+// 为什么需要它：关闭主窗口会**销毁** webview（见 `lib.rs` 的
 // `CloseRequested` 处理），所以任何「关了窗口还得继续工作」的东西都不能住在
 // 前端。目前是两件：托盘（要画节点/模式菜单、要能启停）和状态变化通知。
 //
@@ -123,7 +123,6 @@ impl Default for ResidentState {
 }
 
 /// 会话取消信号：`true` = 这次连接已经结束，两条订阅都该退出。
-/// 沿用 `services::streams` 里 `stop_rx` 的约定。
 pub struct SessionGuard {
     tx: watch::Sender<bool>,
     resident: Arc<ResidentState>,
@@ -142,36 +141,11 @@ impl Drop for SessionGuard {
 ///
 /// 返回的 `SessionGuard` 一旦 drop，两条订阅退出、常驻状态清空 —— 所以调用
 /// 方只要把它留在会话作用域里就行，不需要记得手动收尾。
-/// Clash 模式变化时的落盘回调。
-///
-/// 做成回调而不是让 `run_clash_mode` 自己去 Tauri managed state 里反查 Store：
-/// 这样这个模块不依赖 Tauri 的状态容器，测试里给个空实现就能跑。
-pub type ModeSink = Arc<dyn Fn(&str) + Send + Sync>;
-
-/// 什么都不做的 `ModeSink` —— 集成测试用。
-///
-/// bin 目标看不到它的使用者（集成测试链接的是 lib 目标，而这个 crate 的
-/// `main.rs` 和 `lib.rs` 各自声明了一遍 `mod services`，所以两份都会编译），
-/// 于是 bin 那份会报 dead_code。
-#[allow(dead_code)]
-pub fn noop_mode_sink() -> ModeSink {
-    Arc::new(|_| {})
-}
-
-pub fn spawn_session(
-    resident: Arc<ResidentState>,
-    connection: DaemonConnection,
-    remember_mode: ModeSink,
-) -> SessionGuard {
+pub fn spawn_session(resident: Arc<ResidentState>, connection: DaemonConnection) -> SessionGuard {
     let (tx, rx) = watch::channel(false);
 
     tauri::async_runtime::spawn(run_groups(resident.clone(), connection.clone(), rx.clone()));
-    tauri::async_runtime::spawn(run_clash_mode(
-        resident.clone(),
-        connection,
-        rx,
-        remember_mode,
-    ));
+    tauri::async_runtime::spawn(run_clash_mode(resident.clone(), connection, rx));
 
     SessionGuard { tx, resident }
 }
@@ -240,37 +214,32 @@ async fn run_clash_mode(
     resident: Arc<ResidentState>,
     connection: DaemonConnection,
     mut cancel: watch::Receiver<bool>,
-    remember_mode: ModeSink,
 ) {
     while !*cancel.borrow() {
         match connection.subscribe_clash_mode().await {
             Ok(mut stream) => {
                 // `SubscribeClashMode` 只推当前模式，不带可选模式列表。列表
-                // 从 `GetClashModeStatus` 取一次就够 —— 它由配置决定，实例
-                // 运行期间不会变。等第一条推送到达再取，因为那条推送到达就
-                // 意味着实例已经 started，而 `GetClashModeStatus` 恰好要求
-                // 这一点。
+                // 从 `GetClashModeStatus` 取，见 `handle_mode_push`。
                 let mut available: Vec<String> = Vec::new();
                 loop {
                     tokio::select! {
                         _ = cancel.changed() => return,
                         message = stream.message() => match message {
                             Ok(Some(mode)) => {
-                                if available.is_empty()
-                                    && let Ok(status) = connection.clash_mode_status().await
-                                {
-                                    available = status.mode_list;
-                                }
-                                // 记住当前模式，下次启动实例时回填成
-                                // `clash_api.default_mode`（审计项 M-09）。
-                                remember_mode(&mode.mode);
-                                publish_if_changed(
-                                    &resident.mode_tx,
-                                    ModeState {
-                                        available: available.clone(),
-                                        current: mode.mode,
-                                    },
-                                );
+                                let list_modes = async || {
+                                    connection
+                                        .clash_mode_status()
+                                        .await
+                                        .map(|status| status.mode_list)
+                                        .unwrap_or_default()
+                                };
+                                handle_mode_push(
+                                    &resident,
+                                    &mut available,
+                                    mode.mode,
+                                    list_modes,
+                                )
+                                .await;
                             }
                             _ => break,
                         },
@@ -284,6 +253,34 @@ async fn run_clash_mode(
             return;
         }
     }
+}
+
+/// 处理 `SubscribeClashMode` 的一条推送。
+///
+/// 这条流会跨实例存活：实例停止或重载时，上游推一条**空**模式，意思是「现在
+/// 没有实例」。那时作废可选列表，因为下一个实例可能换了配置。
+///
+/// 可选列表由配置决定，实例运行期间不变，所以只在手上没有时取一次。等非空推送
+/// 到达再取，是因为那意味着实例已经 started，而 `GetClashModeStatus` 恰好要求
+/// 这一点。
+async fn handle_mode_push(
+    resident: &ResidentState,
+    available: &mut Vec<String>,
+    mode: String,
+    list_modes: impl AsyncFnOnce() -> Vec<String>,
+) {
+    if mode.is_empty() {
+        available.clear();
+    } else if available.is_empty() {
+        *available = list_modes().await;
+    }
+    publish_if_changed(
+        &resident.mode_tx,
+        ModeState {
+            available: available.clone(),
+            current: mode,
+        },
+    );
 }
 
 // ── 状态变化通知 ────────────────────────────────────────────────────────────
@@ -548,10 +545,23 @@ mod tests {
         assert_eq!(rx.borrow().len(), 1);
     }
 
-    #[test]
-    fn the_noop_mode_sink_swallows_everything() {
-        let sink = noop_mode_sink();
-        sink("rule");
-        sink("");
+    #[tokio::test]
+    async fn the_mode_list_is_refetched_for_each_instance() {
+        let state = ResidentState::new();
+        let mut available = Vec::new();
+
+        let old = async || vec!["rule".to_string(), "global".to_string()];
+        handle_mode_push(&state, &mut available, "global".into(), old).await;
+        assert_eq!(state.mode().available, ["rule", "global"]);
+
+        // 实例停了：上游推空模式。
+        let unreachable = async || panic!("no instance to ask");
+        handle_mode_push(&state, &mut available, String::new(), unreachable).await;
+        assert_eq!(state.mode(), ModeState::default());
+
+        // 换了配置再起来：列表要重新取，不能沿用上一份配置的。
+        let new = async || vec!["direct".to_string()];
+        handle_mode_push(&state, &mut available, "direct".into(), new).await;
+        assert_eq!(state.mode().available, ["direct"]);
     }
 }

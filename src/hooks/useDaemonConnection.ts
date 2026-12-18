@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { getDaemonState } from "../services/api";
+import { refreshDaemonQueries } from "../services/queryClient";
 import type { DaemonConnectionPhase } from "../types/daemon";
 import { useSingboxStore } from "../stores/singboxStore";
 import { isWindowVisible } from "./useWindowVisibility";
@@ -38,11 +39,14 @@ function applyPhase(
 ) {
   const singbox = useSingboxStore.getState();
   const wasRunning = singbox.isRunning;
+  const wasConnected = singbox.connectionPhase.phase === "connected";
   const running =
     phase.phase === "connected" && phase.status.state === "started";
 
   singbox.setConnectionPhase(phase);
   singbox.setRunning(running);
+
+  if (phase.phase === "connected" && !wasConnected) refreshDaemonQueries();
 
   if (running === wasRunning) return;
 
@@ -84,10 +88,7 @@ function applyPhase(
  * Registers once at the App root. Fetches the daemon connection's current
  * phase for the initial render, then subscribes to `daemon-state-changed`
  * for the rest of the app's lifetime — the single source of truth for "is
- * sing-box running", replacing the old scattered one-shot checks
- * (`initializeApp()`'s one-time `isSingboxRunning()` call, a window-focus
- * reconnect that never told the frontend anything, and a 5s polling loop
- * that only ran while already believed running). See
+ * sing-box running". See
  * `services/singbox.rs`'s `spawn_reconciliation_loop` for the Rust-side
  * half of this — modeled on the official Electron client's
  * `DaemonState`/`state.ts`.

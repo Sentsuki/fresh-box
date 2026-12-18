@@ -36,8 +36,8 @@ vi.mock("./groupsStream", () => ({
 }));
 
 const active: { id: string; chains: string[] }[] = [];
-vi.mock("../hooks/useConnectionsStream", () => ({
-  useConnectionsStore: { getState: () => ({ active }) },
+vi.mock("./connectionsStream", () => ({
+  currentConnections: () => active,
 }));
 
 import {
@@ -99,6 +99,15 @@ describe("awaitNodeDelay", () => {
 
     publish([group([{ tag: "a", time: 200n, delay: 50 }])]);
     await expect(pending).resolves.toBe(50);
+  });
+
+  it("测失败时上游清掉历史推来 0，那是失败而不是 0 毫秒", async () => {
+    publish([group([{ tag: "a", time: 100n, delay: 50 }])]);
+    const pending = awaitNodeDelay("a");
+    await Promise.resolve();
+
+    publish([group([{ tag: "a", time: 0n, delay: 0 }])]);
+    await expect(pending).resolves.toBe(-1);
   });
 
   it("没变化就一直等到超时", async () => {

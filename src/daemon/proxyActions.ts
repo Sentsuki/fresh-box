@@ -1,15 +1,22 @@
 import type { Group } from "../gen/daemon/started_service_pb";
 import { startedService } from "./clients";
 import { currentGroups, onGroupsChanged } from "./groupsStream";
-import { useConnectionsStore } from "../hooks/useConnectionsStream";
+import { currentConnections } from "./connectionsStream";
 
 /**
  * 测速与切换节点的副作用。
  *
- * 这些以前在 `daemon_control.rs` 里，每个都要自己开一条临时流去等结果。现在
- * 代理组是一条常驻订阅（`groupsStream.ts`），等结果就是在那条流上等 ——
+ * 代理组是一条常驻订阅（`groupsStream.ts`），等测速结果就是在那条流上等 ——
  * 没有额外的流，也没有「先触发再订阅」的竞态。
  */
+
+/**
+ * 测速失败（节点不通）的结果。
+ *
+ * 上游测失败时是**删掉**这个节点的历史，推过来的 `urlTestDelay` 是 0 —— 不是
+ * 「0 毫秒」。
+ */
+export const DELAY_FAILED = -1;
 
 /** 测速等待上限。到点还没结果就当超时，和以前的默认值一致。 */
 const DELAY_TEST_TIMEOUT_MS = 5_000;
@@ -35,11 +42,10 @@ function findItem(groups: Group[], tag: string) {
  * 回来。判定「这是新结果」靠 `urlTestTime` 变化而不是 `urlTestDelay` 变化：
  * 两次测速完全可能得到同一个延迟值。
  *
- * 两点和旧实现不同：
+ * 两点别改反：
  *   - **先记基线再触发**。反过来的话，结果可能在记基线之前就到了，于是永远
- *     等不到「变化」——`test_proxy_group_delay` 以前就是反的（审计项 M-08）。
- *   - **结果齐了就返回**。旧的循环只在超时或流结束时退出，所以不管节点多快，
- *     组测速固定卡满 5 秒。
+ *     等不到「变化」（审计项 M-08）。
+ *   - **结果齐了就返回**。只等超时的话，不管节点多快，组测速都固定卡满 5 秒。
  *
  * 超时不 reject，把已经拿到的那部分交回去 —— 要不要把缺席当失败由调用方定。
  * 触发调用本身失败才 reject。
@@ -69,7 +75,8 @@ function awaitDelays(
         if (node in results) continue;
         const item = findItem(groups, node);
         if (item && item.urlTestTime !== baseline.get(node)) {
-          results[node] = item.urlTestDelay;
+          results[node] =
+            item.urlTestDelay > 0 ? item.urlTestDelay : DELAY_FAILED;
         }
       }
       if (Object.keys(results).length === nodes.length) {
@@ -101,8 +108,8 @@ export async function awaitNodeDelay(tag: string): Promise<number> {
 
 /**
  * 测整组：触发的是组的 tag（daemon 会并发测组内所有节点），而不是逐个节点。
- * 超时时没测出来的节点不在结果里，调用方按「超时」填 -1 —— 整组里有一两个
- * 节点不可达是常态。
+ * 测失败的节点是 `DELAY_FAILED`；等到超时都没出结果的不在结果里，调用方
+ * 同样当失败 —— 整组里有一两个节点不可达是常态。
  */
 export function awaitGroupDelays(
   groupTag: string,
@@ -114,17 +121,16 @@ export function awaitGroupDelays(
 /**
  * 关掉链路里经过 `groupTag` 的全部连接 —— 切换节点后可选的清理动作。
  *
- * 以前 Rust 要为此另开一条 `SubscribeConnections` 取一帧快照
- * （`close_connections_by_group`）。前端本来就持有活跃连接表，直接过滤即可。
+ * 前端本来就持有活跃连接表，直接过滤即可，不用另开一条流取快照。
  *
- * 托盘那条路径仍然在 Rust 里有一份（`services::resident`）—— 窗口销毁后托盘
+ * 托盘那条路径在 Rust 里另有一份（`services::resident::close_connections_by_group`）—— 窗口销毁后托盘
  * 还要能切节点，那时前端根本不存在。这是「关了窗口还得跑的留在 Rust」这条
  * 规则的直接后果，不是重复实现的疏忽。
  */
 export async function closeConnectionsByGroup(groupTag: string): Promise<void> {
-  const targets = useConnectionsStore
-    .getState()
-    .active.filter((connection) => connection.chains.includes(groupTag))
+  // 读累加表而不是 store：连接页暂停时 store 是定住的，照它关会漏掉新连接。
+  const targets = currentConnections()
+    .filter((connection) => connection.chains.includes(groupTag))
     .map((connection) => connection.id);
 
   await Promise.allSettled(

@@ -96,7 +96,7 @@ export default function Settings() {
   const serviceInstalled =
     useQuery({
       queryKey: queryKeys.daemonServiceInstalled,
-      queryFn: isDaemonServiceInstalled,
+      queryFn: () => isDaemonServiceInstalled(),
     }).data ?? null;
 
   const serviceAction = useMutation({
@@ -132,7 +132,7 @@ export default function Settings() {
   const autostartEnabled =
     useQuery({
       queryKey: queryKeys.autostartEnabled,
-      queryFn: isAutostartEnabled,
+      queryFn: () => isAutostartEnabled(),
     }).data ?? null;
 
   const autostartAction = useMutation({

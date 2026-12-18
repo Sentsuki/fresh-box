@@ -90,8 +90,7 @@ fn read_bundled_daemon_version() -> Result<String, CommandError> {
 struct ElevatedOutput {
     code: i32,
     /// Combined stdout+stderr+error-stream output from the elevated
-    /// command (captured via PowerShell's `*>` redirect — see
-    /// `run_elevated`).
+    /// command (captured by `elevated_script`).
     log: String,
 }
 
@@ -104,6 +103,40 @@ fn powershell_quote(value: &str) -> String {
 /// `EXIT_CODE_CANCELLED` (`repair.ts`).
 const EXIT_CODE_CANCELLED: i32 = 1223;
 
+/// 提权后的 PowerShell 要跑的脚本：执行命令、把输出写进 `log_path`、原样带回
+/// 退出码。
+///
+/// 先收进内存再写文件，不用 `*>`：Windows PowerShell 的重定向固定写 UTF-16，
+/// 我们按 UTF-8 读就永远读不出来；而且 `service install` 会遍历安装目录改权限，
+/// 那时日志文件最好还不存在。
+///
+/// 写日志失败不影响退出码 —— 少一份诊断信息，不该把成功的安装报成失败。
+fn elevated_script(
+    executable: &std::path::Path,
+    args: &[&str],
+    log_path: &std::path::Path,
+) -> String {
+    let command = std::iter::once(powershell_quote(&executable.display().to_string()))
+        .chain(args.iter().map(|arg| powershell_quote(arg)))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let directory = log_path.parent().unwrap_or(log_path);
+    format!(
+        "try {{ [Console]::OutputEncoding = [Text.Encoding]::UTF8 }} catch {{}}\n\
+         $output = & {command} 2>&1 | ForEach-Object {{ \"$_\" }}\n\
+         $code = $LASTEXITCODE\n\
+         try {{\n\
+           $directory = {directory}\n\
+           [void][IO.Directory]::CreateDirectory($directory)\n\
+           Remove-Item -Path (Join-Path $directory '*.log') -Force -ErrorAction SilentlyContinue\n\
+           [IO.File]::WriteAllLines({log}, [string[]]@($output))\n\
+         }} catch {{}}\n\
+         exit $code",
+        directory = powershell_quote(&directory.display().to_string()),
+        log = powershell_quote(&log_path.display().to_string()),
+    )
+}
+
 fn run_elevated(
     executable: &std::path::Path,
     args: &[&str],
@@ -114,49 +147,21 @@ fn run_elevated(
     // itself throw before ever showing UAC. So instead of elevating the
     // daemon exe directly with redirection parameters, we elevate a
     // `powershell.exe` wrapper that does its own file redirection
-    // internally with `*>`, which has no such restriction.
+    // internally (see `elevated_script`), which has no such restriction.
     //
-    // 日志目录当前用户不可写（`get_elevated_log_dir` 的文档解释了为什么必须
-    // 这样，审计项 L-15）。收紧不成功就干脆不落日志 —— 少一份诊断信息，好过
-    // 给一个管理员进程递一条用户可控的写入路径。
-    let log_path = match crate::config::get_elevated_log_dir() {
-        Ok(dir) => Some(dir.join(format!(
-            "elevated-{}-{}.log",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or_default()
-        ))),
-        Err(e) => {
-            tracing::warn!(
-                error = ?e,
-                "no admins-only log directory — running the elevated command without capturing its output"
-            );
-            None
-        }
-    };
+    // 日志目录只有管理员能写，`get_elevated_log_dir` 的文档解释了为什么必须这样
+    // （审计项 L-15）。
+    let log_path = crate::config::get_elevated_log_dir()?.join(format!(
+        "elevated-{}-{}.log",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default()
+    ));
 
-    let quoted_args = args
-        .iter()
-        .map(|a| powershell_quote(a))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let quoted_executable = powershell_quote(&executable.display().to_string());
-    let inner_script = match &log_path {
-        // 顺手清掉上一次留下的日志：我们这边没有写权限，删不掉自己读完的那
-        // 份，所以清理由下一次提权动作（它是管理员）来做。
-        Some(path) => format!(
-            "Remove-Item {} -Force -ErrorAction SilentlyContinue\n& {} {} *> {}\nexit $LASTEXITCODE",
-            powershell_quote(&path.with_file_name("*.log").display().to_string()),
-            quoted_executable,
-            quoted_args,
-            powershell_quote(&path.display().to_string()),
-        ),
-        None => format!("& {quoted_executable} {quoted_args}\nexit $LASTEXITCODE"),
-    };
     let encoded_inner = base64::engine::general_purpose::STANDARD.encode(
-        inner_script
+        elevated_script(executable, args, &log_path)
             .encode_utf16()
             .flat_map(|unit| unit.to_le_bytes())
             .collect::<Vec<u8>>(),
@@ -193,10 +198,12 @@ fn run_elevated(
         .map_err(|e| CommandError::io("launch elevated daemon service command", e))?;
 
     // 读得到就读，删不掉不管 —— 删除权限我们没有，下一次提权动作会清掉它。
-    let log = log_path
-        .as_deref()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .unwrap_or_default();
+    let log = std::fs::read_to_string(&log_path).unwrap_or_else(|e| {
+        if status.code() != Some(EXIT_CODE_CANCELLED) {
+            tracing::warn!(error = %e, "could not read the elevated command's output");
+        }
+        String::new()
+    });
 
     Ok(ElevatedOutput {
         code: status.code().unwrap_or(-1),
@@ -334,6 +341,40 @@ pub fn is_service_installed() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_elevated_script_keeps_the_output_and_the_exit_code() {
+        // 真的跑一遍（不提权），因为要守的正是 PowerShell 的行为：输出要能按
+        // UTF-8 读回来，stderr 也要在里面，退出码不能被写日志那几行盖掉。
+        let dir = std::env::temp_dir().join(format!("fresh-box-elevated-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tool = dir.join("it's a tool.cmd");
+        std::fs::write(
+            &tool,
+            "@echo out %1\r\n@echo 安装失败 1>&2\r\n@exit /b 7\r\n",
+        )
+        .unwrap();
+        let logs = dir.join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(logs.join("previous.log"), "old").unwrap();
+        let log_path = logs.join("new.log");
+
+        let status = Command::new(powershell_path())
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(elevated_script(&tool, &["install"], &log_path))
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .unwrap();
+        let log = std::fs::read_to_string(&log_path);
+        let previous_is_gone = !logs.join("previous.log").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let log = log.expect("the log is valid UTF-8");
+        assert_eq!(status.code(), Some(7));
+        assert!(log.contains("out install"), "{log}");
+        assert!(log.contains("安装失败"), "{log}");
+        assert!(previous_is_gone);
+    }
 
     #[test]
     fn quoting_wraps_in_single_quotes() {

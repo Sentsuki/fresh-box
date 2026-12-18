@@ -28,26 +28,28 @@ pub const KEY_BEHAVIOR: &str = "behavior";
 /// 读的是 `profiles` 区里的字段，两边各写各的谁也看不见谁。
 pub const KEY_PROFILES: &str = "profiles";
 
-/// 上次生效的 Clash 模式（rule / global / direct）。
-///
-/// 由 `services::resident` 的 `SubscribeClashMode` 订阅写入，启动合成配置时
-/// 回填成 `clash_api.default_mode` —— 用户选的模式因此能跨重启保留，而 daemon
-/// 仍是运行期唯一的真相源（审计项 M-09）。
-const KEY_CLASH_MODE: &str = "clashMode";
+/// 最近一次交给 daemon 的是哪份档案，见 `last_started_profile`。
+const KEY_RUNNING_PROFILE: &str = "runningProfile";
 
 /// 各档案的期望出口（`config::exit_expect`）。`key` 是档案 id —— 组名和节点名
 /// 都只在那一份配置里有意义，删档案时这一行跟着删（`profiles::delete`）。
 pub const SCOPE_EXIT_EXPECT: &str = "exitExpect";
 
-pub fn last_clash_mode(store: &Store) -> Option<String> {
-    get_or_default::<Option<String>>(store, SCOPE_APP, KEY_CLASH_MODE)
+/// 最近一次交给 daemon 启动的档案 id。
+///
+/// 和「选中的档案」是两回事：选中只是界面上的指向，重载失败、或者启动途中又点了
+/// 别的档案时，两者就不一致。只在实例确实在跑时才有意义，所以读它要走
+/// `services::singbox::running_profile_id`，停止时也不必清。
+///
+/// 存库而不是放内存：fresh-box 意外退出后再起来，daemon 里的实例可能还在跑。
+pub fn last_started_profile(store: &Store) -> Option<String> {
+    get_or_default(store, SCOPE_APP, KEY_RUNNING_PROFILE)
         .ok()
         .flatten()
-        .filter(|value| !value.is_empty())
 }
 
-pub fn set_last_clash_mode(store: &Store, mode: &str) -> Result<(), CommandError> {
-    set(store, SCOPE_APP, KEY_CLASH_MODE, &Some(mode))
+pub fn set_last_started_profile(store: &Store, id: &str) -> Result<(), CommandError> {
+    set(store, SCOPE_APP, KEY_RUNNING_PROFILE, &Some(id))
 }
 
 /// 读一个区，没有或解析失败就返回默认值。

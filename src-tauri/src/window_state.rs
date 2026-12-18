@@ -284,7 +284,7 @@ static DIRTY: AtomicBool = AtomicBool::new(false);
 const FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// Capture the window's current bounds into memory. Call from the
-/// `Resized`/`Moved` window-event handlers in `main.rs` — this is the hot
+/// `Resized`/`Moved` window-event handlers in `lib.rs` — this is the hot
 /// path, so it must not touch the database (see the comment block above).
 ///
 /// Skips capturing geometry while maximized or fullscreen — Tauri has no
