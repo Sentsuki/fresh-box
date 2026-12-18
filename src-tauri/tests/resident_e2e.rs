@@ -1,7 +1,7 @@
 // 阶段 1 的验证：常驻订阅确实能对着真实 daemon 建立起来，并且在实例没跑的
 // 时候安静地等待而不是打转。
 //
-// 和 `bridge_e2e.rs` 一样，需要一个开发用 daemon（见 `docs/development.md`）：
+// 和 `bridge_e2e.rs` 一样，需要一个开发用 daemon（原因见那边的注释）：
 //
 //   sing-box-daemon.exe run --listen 127.0.0.1:19090 --working-directory <tmp>
 //

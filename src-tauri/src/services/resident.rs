@@ -1,6 +1,6 @@
 // resident.rs — Rust 自己作为 daemon 客户端所需的常驻状态。
 //
-// 为什么需要它：关闭主窗口会**销毁** webview（见 `main.rs` 的
+// 为什么需要它：关闭主窗口会**销毁** webview（见 `lib.rs` 的
 // `CloseRequested` 处理），所以任何「关了窗口还得继续工作」的东西都不能住在
 // 前端。目前是两件：托盘（要画节点/模式菜单、要能启停）和状态变化通知。
 //
@@ -123,7 +123,6 @@ impl Default for ResidentState {
 }
 
 /// 会话取消信号：`true` = 这次连接已经结束，两条订阅都该退出。
-/// 沿用 `services::streams` 里 `stop_rx` 的约定。
 pub struct SessionGuard {
     tx: watch::Sender<bool>,
     resident: Arc<ResidentState>,

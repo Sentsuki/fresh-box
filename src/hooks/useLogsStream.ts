@@ -122,8 +122,6 @@ const controller = createStreamController({
 export async function startLogsStream() {
   // 日志是否输出由 fresh-box 自己的 priority config 决定（host 域的设置），
   // 关掉时 daemon 那条流会一直是空的，订阅它没有意义也没法给用户解释。
-  // 以前这个判断在 Rust 的 `start_logs_stream` 里，现在归调用方 —— 前端本来
-  // 就有读这份配置的命令。
   try {
     const priority = await loadPriorityConfig();
     if (priority.log.disabled) {

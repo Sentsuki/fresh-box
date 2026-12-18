@@ -225,7 +225,7 @@ pub fn load_diagnostics(store: &Store) -> DiagnosticsSettings {
     settings::get_or_default(store, settings::SCOPE_APP, KEY_DIAGNOSTICS).unwrap_or_default()
 }
 
-/// 后端做控制流判断要用的那一小撮设置：窗口关闭行为（`main.rs` 的
+/// 后端做控制流判断要用的那一小撮设置：窗口关闭行为（`lib.rs` 的
 /// `CloseRequested`）和切换节点后是否自动断开连接（`tray.rs`）。其余的
 /// `AppSettings`（当前页面、表格列宽、折叠状态……）只有前端读。
 ///

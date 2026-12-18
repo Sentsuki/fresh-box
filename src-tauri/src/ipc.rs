@@ -11,8 +11,8 @@
 //             只有三个，而且不携带任何业务类型（service 名、method 名、一坨
 //             字节），漂移风险本来就最小。
 //
-// 绑定由 `tests/bindings.rs` 生成，不是应用启动时 —— 那样 `cargo test` 就能
-// 发现「Rust 改了但没重新生成」，也不需要为了拿一份类型去跑 GUI。
+// 绑定由 `fresh-box --export-bindings <path>`（`pnpm gen:host`）生成，只导出
+// 就退出，不起窗口。为什么不放在 `cargo test` 里，见 `tests/bindings.rs`。
 
 use crate::commands;
 
@@ -25,7 +25,7 @@ pub fn export_bindings(path: &str) -> Result<(), String> {
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
         .spawn(move || {
-            specta_builder::<tauri::test::MockRuntime>()
+            specta_builder()
                 .export(specta_typescript::Typescript::default(), &path)
                 .map_err(|e| e.to_string())
         })
@@ -34,24 +34,11 @@ pub fn export_bindings(path: &str) -> Result<(), String> {
         .map_err(|_| "binding export thread panicked".to_string())?
 }
 
-/// host 域的 specta builder。`main.rs` 用它装 invoke handler，
-/// `tests/bindings.rs` 用它导出 TypeScript —— 两边必须是同一个定义，否则生成的
-/// 绑定和真正注册的命令会悄悄对不上。
-///
-/// 对 runtime 泛型：导出绑定只需要命令的**签名**，不需要真能跑一个窗口。
-/// 测试用 `tauri::test::MockRuntime` 实例化，就不会把 wry 链进测试二进制 ——
-/// 否则它加载时要找 WebView2，在没有图形环境的地方直接
-/// `STATUS_ENTRYPOINT_NOT_FOUND`。这也是 `commands::app` 那几个命令写成
-/// `<R: Runtime>` 的原因。
-pub fn specta_builder<R: tauri::Runtime>() -> tauri_specta::Builder<R> {
-    tauri_specta::Builder::<R>::new()
-        // 带 `::<tauri::Wry>` 的那几个是对 runtime 泛型的命令。
-        // `collect_commands!` 把泛型参数交给 specta（它只读签名，R 不出现在
-        // 导出的类型里），同时把它从 `generate_handler!` 那一半**剥掉** ——
-        // 所以 tauri 侧仍然是泛型的，跟着 builder 的 R 走。
-        //
-        // 这里必须写具体类型而不是 `R`：specta 的宏会生成一个嵌套的
-        // `fn export<...>`，嵌套项用不到外层函数的泛型参数。
+/// host 域的 specta builder。`invoke_handler` 用它注册命令，`export_bindings`
+/// 用它导出 TypeScript —— 两边必须是同一个定义，否则生成的绑定和真正注册的命令
+/// 会悄悄对不上。
+fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
+    tauri_specta::Builder::new()
         .commands(tauri_specta::collect_commands![
             commands::singbox::start_singbox,
             commands::singbox::stop_singbox,
@@ -62,9 +49,9 @@ pub fn specta_builder<R: tauri::Runtime>() -> tauri_specta::Builder<R> {
             commands::singbox::install_daemon_service,
             commands::singbox::uninstall_daemon_service,
             commands::singbox::repair_daemon_service,
-            commands::app::is_autostart_enabled::<tauri::Wry>,
-            commands::app::enable_autostart::<tauri::Wry>,
-            commands::app::disable_autostart::<tauri::Wry>,
+            commands::app::is_autostart_enabled,
+            commands::app::enable_autostart,
+            commands::app::disable_autostart,
             commands::config::list_profiles,
             commands::config::import_profile_file,
             commands::config::import_profile_data,
@@ -92,7 +79,7 @@ pub fn specta_builder<R: tauri::Runtime>() -> tauri_specta::Builder<R> {
             commands::core::get_working_directory,
             commands::core::destroy_working_directory,
             commands::diagnostics::record_frontend_error,
-            commands::app::update_mica_theme::<tauri::Wry>,
+            commands::app::update_mica_theme,
             commands::config::add_subscription,
             commands::config::update_subscription,
             commands::reports::list_crash_reports_all,
@@ -129,9 +116,7 @@ pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Sen
     // 名副其实，不是为了绕编译器硬造的全局。
     static BUILDER: std::sync::OnceLock<tauri_specta::Builder<tauri::Wry>> =
         std::sync::OnceLock::new();
-    let specta_handler = BUILDER
-        .get_or_init(specta_builder::<tauri::Wry>)
-        .invoke_handler();
+    let specta_handler = BUILDER.get_or_init(specta_builder).invoke_handler();
     #[allow(clippy::type_complexity)]
     let bridge_handler: Box<dyn Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync> =
         Box::new(tauri::generate_handler![

@@ -88,10 +88,7 @@ function applyPhase(
  * Registers once at the App root. Fetches the daemon connection's current
  * phase for the initial render, then subscribes to `daemon-state-changed`
  * for the rest of the app's lifetime — the single source of truth for "is
- * sing-box running", replacing the old scattered one-shot checks
- * (`initializeApp()`'s one-time `isSingboxRunning()` call, a window-focus
- * reconnect that never told the frontend anything, and a 5s polling loop
- * that only ran while already believed running). See
+ * sing-box running". See
  * `services/singbox.rs`'s `spawn_reconciliation_loop` for the Rust-side
  * half of this — modeled on the official Electron client's
  * `DaemonState`/`state.ts`.

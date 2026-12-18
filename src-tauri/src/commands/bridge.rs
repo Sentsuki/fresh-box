@@ -90,7 +90,7 @@ pub async fn daemon_stream(
 
     // 用 `tokio::spawn` 而不是 `tauri::async_runtime::spawn`：只有前者给得出
     // `AbortHandle`，而注册表正是靠它取消。命令本身跑在 Tauri 的 tokio 运行时
-    // 上，所以这里有运行时上下文（`services/streams.rs` 也是这么做的）。
+    // 上，所以这里有运行时上下文。
     let task = tokio::spawn(async move {
         loop {
             match stream.message().await {

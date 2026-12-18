@@ -14,7 +14,7 @@ type UpdateStatus =
 /**
  * Wraps `@tauri-apps/plugin-updater` — the plugin owns checking, signature
  * verification, downloading, and installing (see `tauri.conf.json`'s
- * `plugins.updater` and `docs/updater-releasing.md`); this store just holds
+ * `plugins.updater`); this store just holds
  * the result so both the startup check (`App.tsx`) and Settings' manual
  * "Check for Updates" card can share one source of truth instead of each
  * running its own independent check.

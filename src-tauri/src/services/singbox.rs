@@ -224,10 +224,9 @@ pub fn retry_connection_visibly(state: &SingboxState) {
 }
 
 /// Subscribe to every future `ConnectionPhase` change — the single source
-/// of truth `services::streams` reacts to instead of running its own
-/// independent connect/backoff/status-event loop per stream. See
-/// `services::streams::run_with_reconnect`'s doc comment for why the two
-/// used to duplicate this and what unifying them on this one signal fixes.
+/// of truth every long-lived Rust-side consumer reacts to (the notifier in
+/// `services::resident`, the tray sync in `tray`) instead of running its own
+/// connect/backoff loop.
 pub fn subscribe(state: &SingboxState) -> watch::Receiver<ConnectionPhase> {
     state.phase_rx.clone()
 }
@@ -529,7 +528,7 @@ async fn run_reconciliation_attempt(app: &AppHandle, state: &SingboxState) -> At
 }
 
 /// Start the reconciliation loop. Call exactly once, at app startup (see
-/// `main.rs`'s `setup()`) — it runs for the rest of the process's life
+/// `lib.rs`'s `setup()`) — it runs for the rest of the process's life
 /// (until `stop_reconciliation_loop` is called right before exit),
 /// continuously keeping `phase_rx`/`DAEMON_STATE_EVENT` in sync with
 /// reality and self-healing from any disconnect without anything else

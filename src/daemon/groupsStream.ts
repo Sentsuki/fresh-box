@@ -8,7 +8,7 @@ import { createStreamController } from "./subscription";
  * 代理组与 Clash 模式的常驻订阅。
  *
  * 以前是「每次操作现开一条 `SubscribeGroups`、读第一帧、把流扔掉」
- * （`daemon_control.rs` 的 `fetch_overview`）—— 那是把一条持续推送的流硬压成
+ * —— 那是把一条持续推送的流硬压成
  * 一次请求-响应，因为旧的 Clash HTTP API 里 `/proxies` 就是个 unary GET。
  * 代价是：别的客户端切了节点、urltest 组自动改选、后台测速出结果，代理页全都
  * 收不到，要等用户手动刷新（审计项 M-10）。

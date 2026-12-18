@@ -119,7 +119,7 @@ export function isLogLevel(value: string): value is LogLevel {
   return (LOG_LEVELS as readonly string[]).includes(value);
 }
 
-/** Mirrors `config::profiles::DEFAULT_UPDATE_INTERVAL_MINUTES`. */
+/** Mirrors `store::profiles::DEFAULT_UPDATE_INTERVAL_MINUTES`. */
 export const DEFAULT_AUTO_UPDATE_INTERVAL_MINUTES = 60;
 
 export const DEFAULT_CONNECTION_COLUMN_ORDER: ConnectionColumnKey[] = [
@@ -399,8 +399,8 @@ export const NETWORK_QUALITY_PHASE = {
   done: 3,
 } as const;
 
-/** One `tools-network-quality-progress` event payload — see
- * `services::tools::start_network_quality_test`. `0` accuracy/RPM/capacity
+/** One progress update of the network quality test — see
+ * `runNetworkQualityTest` in `daemon/toolStreams.ts`. `0` accuracy/RPM/capacity
  * values mean "not measured yet". Accuracy is `0`=Low, `1`=Medium, `2`=High. */
 export interface NetworkQualityProgress {
   phase: number;
@@ -426,8 +426,7 @@ export interface NetworkQualityTestOptions {
   maxRuntimeSeconds: number;
 }
 
-/** One `tools-stun-test-progress` event payload — see
- * `services::tools::start_stun_test`. */
+/** One progress update of the STUN test — see `daemon/toolStreams.ts`. */
 export interface StunTestProgress {
   phase: number;
   externalAddr: string;

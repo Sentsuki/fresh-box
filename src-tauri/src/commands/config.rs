@@ -446,10 +446,6 @@ pub async fn add_subscription(
 
 #[tauri::command]
 #[specta::specta]
-/// 收 `State<SingboxState>` 而不是 `AppHandle`：`tauri::AppHandle` 默认就是
-/// `AppHandle<Wry>`，一个命令带上它就会把 `collect_commands!` 整份推断成
-/// `Commands<Wry>`，而 `specta_builder` 是对 runtime 泛型的（见 `ipc.rs` 的
-/// 说明）。要的东西本来也只是这一个 state。
 pub async fn update_subscription(
     store: State<'_, Store>,
     singbox: State<'_, crate::services::singbox::SingboxState>,

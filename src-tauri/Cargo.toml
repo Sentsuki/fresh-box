@@ -20,7 +20,7 @@ tauri-build = { version = "2", features = [] }
 tonic-prost-build = "0.14.6"
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon", "specta", "test"] }
+tauri = { version = "2", features = ["tray-icon", "specta"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri-plugin-dialog = "2"
@@ -49,7 +49,7 @@ tauri-plugin-autostart = "2"
 # `plugins.updater` (endpoint + public key) for the other half. Artifacts
 # are signed automatically at `tauri build` time (`bundle.createUpdaterArtifacts`)
 # when `TAURI_SIGNING_PRIVATE_KEY`/`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` are
-# set in the build environment — see docs/updater-releasing.md. No
+# set in the build environment (see `.github/workflows/main.yml`). No
 # `tauri-plugin-process` needed alongside it: on Windows the updater's own
 # `install()` already launches the new installer and calls
 # `std::process::exit(0)` itself (with `restartAfterInstall` defaulting to
@@ -69,7 +69,7 @@ rusqlite = { version = "0.40.2", features = ["bundled"] }
 # 只覆盖 host 域：daemon 域的类型早就由 protobuf 生成（见 buf.gen.yaml），而
 # `daemon::bridge` 那三个命令的签名用了 `ipc::Response` / `Channel<InvokeResponseBody>`
 # —— specta 描述不了它们，改成能描述的类型又会毁掉二进制透传路径（阶段 2/3 的
-# 前提）。所以它们留在 `generate_handler!` 上，见 main.rs 的分派。
+# 前提）。所以它们留在 `generate_handler!` 上，见 ipc.rs 的分派。
 tauri-specta = { version = "=2.0.0-rc.25", features = ["typescript"] }
 specta = { version = "=2.0.0-rc.25", features = ["derive"] }
 specta-typescript = "0.0.12"
@@ -100,7 +100,3 @@ windows = { version = "0.61", features = [
 # 这个 crate 的类型，版本必须和 tauri 内部用的一致（见 Cargo.lock）；tauri
 # 升级带动它变版本时这里会编译失败，跟着改版本号即可。
 tray-icon = { version = "0.27", default-features = false }
-
-[dev-dependencies]
-# `test` feature 提供 `MockRuntime` —— 见 tests/bindings.rs。
-tauri = { version = "2", features = ["test"] }

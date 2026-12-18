@@ -5,7 +5,7 @@
 // 内存缓涨、daemon 变慢，不会立刻报错，所以只能靠机制保证而不是靠记得清理。
 //
 // 两道保险：
-//   1. `WindowEvent::Destroyed`（`main.rs`）调 `cancel_window`
+//   1. `WindowEvent::Destroyed`（`lib.rs`）调 `cancel_window`
 //   2. `Channel::send` 失败即视为对端已消失，任务自行退出并注销
 // 任何一道单独都够用，两道一起是因为它们的失效方式不同：第一道漏在「事件没
 // 触发」，第二道漏在「流上再也没有新消息、send 也就没机会失败」。

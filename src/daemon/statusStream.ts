@@ -6,8 +6,7 @@ import { useTrafficStore } from "../hooks/useTrafficStream";
 /**
  * 流量与内存共用的这**一条** `SubscribeStatus`。
  *
- * 以前是两条：`services/streams.rs` 里 traffic 和 memory 各开一条
- * `subscribe_status`，一个只读 `uplink/downlink`，另一个只读 `memory` ——
+ * 以前是 traffic 和 memory 各开一条，一个只读 `uplink/downlink`，另一个只读 `memory` ——
  * 而这三个字段本来就在同一条 `Status` 消息里，等于让 daemon 每秒多算一遍
  * runtime 统计、多发一份消息（审计项 M-06）。
  *

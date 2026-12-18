@@ -9,7 +9,7 @@ import { createStreamController } from "./subscription";
  *
  * 为什么这样反而更轻：daemon 每秒只送**增量**（`buildTrafficUpdates` 只为
  * 新建的、有流量的、刚停止流量的连接生成事件），而原来的 Rust 实现每秒把
- * **全部**连接打包成 JSON 发过来（`streams.rs` 的 `build_frame`）——2000 条
+ * **全部**连接打包成 JSON 发过来 ——2000 条
  * 连接约 1 MB，前端还要在主线程上 `JSON.parse` 它。现在过界的是那几十条增量，
  * 累加是几十次 Map 操作，微秒级。
  *
