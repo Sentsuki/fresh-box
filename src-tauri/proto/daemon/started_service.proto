@@ -1,4 +1,4 @@
-// Vendored from sing-box 1.14.0 `daemon/started_service.proto`, trimmed to
+// Vendored from sing-box 1.14.10 `daemon/started_service.proto`, trimmed to
 // the subset fresh-box actually calls (proxy groups, connections, logs,
 // traffic/memory status, Clash mode, network quality/STUN tests).
 // Everything Tailscale/USB-IP/OpenVPN/OpenConnect/Taildrop related has been

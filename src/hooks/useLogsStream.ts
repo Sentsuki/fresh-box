@@ -96,9 +96,19 @@ function appendEntry(level: ProtoLogLevel, message: string) {
 const controller = createStreamController({
   subscribe: (signal) => startedService.subscribeLog({}, { signal }),
   onMessage: (log) => {
+    // `reset` = 「下面是完整历史，把手上的扔掉」。每次订阅的第一帧都带着它，
+    // 所以流断线重连时不处理的话，整段历史会在页面上再出现一遍。
+    //
+    // 暂停时整帧跳过：用户停下来就是为了看眼前这些，不能从眼皮底下清掉。
+    if (log.reset) {
+      if (useLogsStore.getState().isPaused) return;
+      useLogsStore.setState({ logs: [], _buffer: [] });
+    }
     for (const message of log.messages) {
       appendEntry(message.level, message.message);
     }
+    // 立刻落进可见列表，不等 100 ms 的节拍 —— 否则重连会让页面空白闪一下。
+    if (log.reset) useLogsStore.getState().flushBuffer();
   },
   onStatus: (status) => {
     // `disabled` 是配置状态，不该被流的生命周期覆盖掉 —— 它一直挂到用户改配置

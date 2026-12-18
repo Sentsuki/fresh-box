@@ -132,6 +132,44 @@ describe("缓冲", () => {
   });
 });
 
+describe("daemon 重发完整历史时", () => {
+  function history(...lines: string[]) {
+    return {
+      messages: lines.map((message) => ({ level: 4, message })),
+      reset: true,
+    };
+  }
+  const visible = () => useLogsStore.getState().logs.map((e) => e.payload);
+
+  it("断线重连不会把历史显示两遍", () => {
+    hooks.emitLog(history("a", "b"));
+    hooks.emitLog(log("c"));
+    // 重连：`c` 可能还在缓冲里，没来得及 flush。
+    hooks.emitLog(history("a", "b", "c", "d"));
+    useLogsStore.getState().flushBuffer();
+
+    expect(visible()).toEqual(["a", "b", "c", "d"]);
+  });
+
+  it("历史立刻可见，不留一段空白", () => {
+    hooks.emitLog(history("a"));
+    expect(visible()).toEqual(["a"]);
+  });
+
+  it("空的 reset 就是清空", () => {
+    hooks.emitLog(history("a"));
+    hooks.emitLog(history());
+    expect(visible()).toEqual([]);
+  });
+
+  it("暂停时不动用户正在看的内容", () => {
+    hooks.emitLog(history("a"));
+    useLogsStore.getState().setIsPaused(true);
+    hooks.emitLog(history("a", "b"));
+    expect(visible()).toEqual(["a"]);
+  });
+});
+
 describe("配置里关掉日志时", () => {
   it("不建流，状态是 disabled", async () => {
     hooks.logDisabled = true;

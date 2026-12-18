@@ -6,7 +6,7 @@
 
 `installer-hooks.nsh` 的 `NSIS_HOOK_POSTINSTALL` 在装完后会调
 `sing-box-daemon.exe service install` 注册服务，而 boxdd 的
-`secureWindowsInstallation`（`sing-box-1.14.0/experimental/boxdd/security_windows.go`）要求：
+`secureWindowsInstallation`（`sing-box-1.14.10/experimental/boxdd/security_windows.go`）要求：
 
 1. `sing-box.exe`（主程序）和 `resources\daemon\sing-box-daemon.exe` **都带 Authenticode 签名**；
 2. 两者的**签名证书必须完全相同**。
@@ -48,10 +48,10 @@ usbip2_filter.{cat,inf,sys}   usbip2_ude.{cat,inf,sys}
 - **省事**：从已有的 release 安装包 / 之前的 `daemon-bundle/` 里复制过来。
 - **自己编**：需要一个**真正的 git checkout** 的上游 sing-box —— `build_boxdd`
   内部调 `build_shared.ReadTag()`，它 shell 出 `git describe --tags`，
-  仓库里那份解压出来的 `sing-box-1.14.0/`（无 `.git`）**跑不了**：
+  仓库里那份解压出来的 `sing-box-1.14.10/`（无 `.git`）**跑不了**：
 
   ```powershell
-  git clone --depth 1 --branch v1.14.0 https://github.com/SagerNet/sing-box.git sing-box-src
+  git clone --depth 1 --branch v1.14.10 https://github.com/SagerNet/sing-box.git sing-box-src
   cd sing-box-src
   go run ./cmd/internal/build_boxdd -target windows/amd64 -output "..\daemon-bundle\sing-box-daemon.exe"
   ```
@@ -137,7 +137,7 @@ bundle-type 补丁的二进制还原，**它显示 NotSigned 是正常的**。�
 
 ```powershell
 $out = "$env:TEMP\fresh-box-verify"
-msiexec /a "src-tauri\target\release\bundle\msi\fresh-box_1.14.0_x64_en-US.msi" /qn TARGETDIR="$out"
+msiexec /a "src-tauri\target\release\bundle\msi\fresh-box_<版本>_x64_en-US.msi" /qn TARGETDIR="$out"
 Get-ChildItem $out -Recurse -Include sing-box.exe, sing-box-daemon.exe | ForEach-Object {
   $s = Get-AuthenticodeSignature $_.FullName
   "{0}  {1}  {2}" -f $_.Name, $s.Status, $s.SignerCertificate.Thumbprint
