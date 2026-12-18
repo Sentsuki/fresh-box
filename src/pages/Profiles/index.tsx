@@ -82,14 +82,19 @@ export default function Profiles() {
     setUrlError("");
   }
 
-  /** 名字和地址分两条命令存，只发真正改了的那条。 */
+  /**
+   * 名字和地址分两条命令存，只发真正改了的那条。
+   *
+   * 返回 `false` = 新地址没存上（抓不下来或内容不合法），表单要留着让用户改。
+   */
   async function saveEdits(
     profile: ProfileEntry,
     name: string,
     url: string | null,
-  ) {
+  ): Promise<boolean> {
     if (name && name !== profile.name) await renameConfig(profile.id, name);
-    if (url && url !== profile.url) await editSubscription(profile.id, url);
+    if (url && url !== profile.url) return editSubscription(profile.id, url);
+    return true;
   }
 
   const renderCard = (profile: ProfileEntry) => (
@@ -101,7 +106,7 @@ export default function Profiles() {
       onOpen={() => void openConfigFile(profile.id)}
       onDelete={() => void deleteConfig(profile.id)}
       onExport={() => void exportProfileFile(profile.id, profile.name)}
-      onSave={(name, url) => void saveEdits(profile, name, url)}
+      onSave={(name, url) => saveEdits(profile, name, url)}
       onUpdate={() => updateSubscription(profile.id)}
       onSetAutoUpdate={(enabled, minutes) =>
         void setAutoUpdate(profile.id, enabled, minutes)
@@ -245,8 +250,8 @@ interface ProfileCardProps {
   onOpen: () => void;
   onDelete: () => void;
   onExport: () => void;
-  /** 编辑表单的保存。本地文件没有地址，`url` 恒为 `null`。 */
-  onSave: (name: string, url: string | null) => void;
+  /** 编辑表单的保存。本地文件没有地址，`url` 恒为 `null`。`false` = 没存上。 */
+  onSave: (name: string, url: string | null) => Promise<boolean>;
   /** 下面两个只有订阅才会用到。 */
   onUpdate: () => Promise<boolean>;
   onSetAutoUpdate: (enabled: boolean, intervalMinutes?: number) => void;
@@ -275,9 +280,8 @@ function ProfileCard({
       <ProfileEditForm
         profile={profile}
         onCancel={() => setEditing(false)}
-        onSave={(name, url) => {
-          onSave(name, url);
-          setEditing(false);
+        onSave={async (name, url) => {
+          if (await onSave(name, url)) setEditing(false);
         }}
       />
     );
@@ -395,18 +399,28 @@ function ProfileEditForm({
 }: {
   profile: ProfileEntry;
   onCancel: () => void;
-  onSave: (name: string, url: string | null) => void;
+  onSave: (name: string, url: string | null) => Promise<void>;
 }) {
   const isSubscription = !!profile.url;
   const [nameInput, setNameInput] = useState(profile.name);
   const [urlInput, setUrlInput] = useState(profile.url ?? "");
 
-  const save = () =>
-    onSave(nameInput.trim(), isSubscription ? urlInput.trim() : null);
+  // 换地址会当场抓一次订阅，最长要 30 秒。
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onSave(nameInput.trim(), isSubscription ? urlInput.trim() : null);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") save();
-    else if (e.key === "Escape") onCancel();
+    if (e.key === "Enter") void save();
+    else if (e.key === "Escape" && !saving) onCancel();
   };
 
   return (
@@ -435,6 +449,7 @@ function ProfileEditForm({
           variant="ghost"
           icon={<DismissRegular />}
           onClick={onCancel}
+          disabled={saving}
         >
           Cancel
         </Button>
@@ -442,7 +457,8 @@ function ProfileEditForm({
           size="sm"
           variant="accent"
           icon={<SaveRegular />}
-          onClick={save}
+          onClick={() => void save()}
+          loading={saving}
         >
           Save
         </Button>

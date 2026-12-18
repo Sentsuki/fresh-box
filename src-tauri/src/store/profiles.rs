@@ -52,24 +52,38 @@ fn interval_or_default(minutes: Option<u32>) -> u32 {
         .max(MINIMUM_UPDATE_INTERVAL_MINUTES)
 }
 
+/// 分享文件里带来的间隔 → 能入库的值。0 就是「没设置，用默认值」（我们导出
+/// 时这么写，官方客户端也这么读）；过小的套上下限。
+pub fn interval_from_shared(minutes: i32) -> Option<u32> {
+    u32::try_from(minutes)
+        .ok()
+        .filter(|minutes| *minutes > 0)
+        .map(|minutes| interval_or_default(Some(minutes)))
+}
+
 /// `entry` 到 `now` 为止是否该自动更新了。
 ///
-/// 从没拉取过的订阅一律算「到期」，这样刚打开自动更新的订阅会立刻刷一次，而
-/// 不是先干等一个完整周期。
-pub fn is_due(profile: &Profile, now: chrono::DateTime<chrono::Utc>) -> bool {
+/// 从「上次成功」和「上次尝试」里较晚的那个开始算一个完整周期（对齐官方的
+/// `ProfileStore.NextUpdate`）。两者都没有的一律算「到期」，这样刚打开自动
+/// 更新的订阅会立刻刷一次，而不是先干等一个完整周期。
+pub fn is_due(
+    profile: &Profile,
+    last_attempt: Option<chrono::DateTime<chrono::Utc>>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
     if !profile.auto_update || profile.url.is_none() {
         return false;
     }
-    let interval = interval_or_default(profile.update_interval_minutes);
-    match profile
+    let interval = chrono::Duration::minutes(i64::from(interval_or_default(
+        profile.update_interval_minutes,
+    )));
+    let last_success = profile
         .last_updated
         .as_deref()
         .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-    {
-        Some(last) => {
-            now.signed_duration_since(last.with_timezone(&chrono::Utc))
-                >= chrono::Duration::minutes(interval as i64)
-        }
+        .map(|last| last.with_timezone(&chrono::Utc));
+    match last_success.max(last_attempt) {
+        Some(last) => now.signed_duration_since(last) >= interval,
         None => true,
     }
 }
@@ -189,38 +203,51 @@ pub fn create(
     })
 }
 
-/// 覆盖一个已有档案的内容，并刷新 `last_updated`（重新拉取订阅时用）。
-pub fn replace_content(store: &Store, id: &str, content: &str) -> Result<(), CommandError> {
-    store.with(|connection| {
-        stamp_last_updated(connection, id)?;
-        crate::config::io::atomic_write(&content_path(id)?, content.as_bytes())
-    })
-}
-
-/// 只更新「上次检查时间」，不动内容文件。
+/// 把一次成功的抓取落库：地址、`last_updated`、内容在同一个事务里一起动，
+/// 返回内容是否真的变了。
 ///
-/// 抓回来的订阅和磁盘上的一模一样时走这条：这一轮确实检查过了，下一轮该按
-/// 完整周期重新计时（否则 `is_due` 会让它每分钟重抓一次），但内容既然没变就
-/// 不该重写文件、更不该重载正在跑的实例。
-pub fn touch_last_updated(store: &Store, id: &str) -> Result<(), CommandError> {
-    store.with(|connection| stamp_last_updated(connection, id))
-}
-
-fn stamp_last_updated(connection: &Connection, id: &str) -> Result<(), CommandError> {
+/// 「更新订阅」和「改订阅地址」共用这一条（前者的 `url` 就是原来那个）。地址
+/// 和内容必须一起换 —— 只换地址的话，界面上是新地址，跑的却还是旧地址的内容。
+///
+/// 内容和磁盘上一模一样时不重写文件，但 `last_updated` 照样要动：这一轮确实
+/// 检查过了，下一轮该按完整周期重新计时。读不出旧内容（文件丢了）按「变了」
+/// 处理，那本来就该重新落盘。
+pub fn store_fetched(
+    store: &Store,
+    id: &str,
+    url: &str,
+    content: &str,
+) -> Result<bool, CommandError> {
+    let path = content_path(id)?;
     let now = chrono::Utc::now().to_rfc3339();
-    let affected = connection
-        .execute(
-            "UPDATE profiles SET last_updated = ?2 WHERE id = ?1",
-            params![id, now],
-        )
-        .map_err(|e| CommandError::io("update profile timestamp", e))?;
-    if affected == 0 {
-        return Err(CommandError::resource_not_found(
-            "profile",
-            format!("no profile with id '{id}'"),
-        ));
-    }
-    Ok(())
+    store.with(|connection| {
+        let transaction = connection
+            .unchecked_transaction()
+            .map_err(|e| CommandError::io("begin transaction", e))?;
+        let affected = transaction
+            .execute(
+                "UPDATE profiles SET url = ?2, last_updated = ?3 WHERE id = ?1",
+                params![id, url, now],
+            )
+            .map_err(|e| CommandError::io("update subscription", e))?;
+        if affected == 0 {
+            return Err(CommandError::resource_not_found(
+                "profile",
+                format!("no profile with id '{id}'"),
+            ));
+        }
+
+        // 写文件在提交之前，失败就整体回滚 —— 和 `create` 同一个道理。
+        let changed = std::fs::read_to_string(&path).ok().as_deref() != Some(content);
+        if changed {
+            crate::config::io::atomic_write(&path, content.as_bytes())?;
+        }
+
+        transaction
+            .commit()
+            .map_err(|e| CommandError::io("commit subscription", e))?;
+        Ok(changed)
+    })
 }
 
 pub fn read_content(store: &Store, id: &str) -> Result<String, CommandError> {
@@ -288,24 +315,6 @@ pub fn delete(store: &Store, id: &str) -> Result<(), CommandError> {
     })
 }
 
-pub fn set_url(store: &Store, id: &str, url: &str) -> Result<(), CommandError> {
-    store.with(|connection| {
-        let affected = connection
-            .execute(
-                "UPDATE profiles SET url = ?2 WHERE id = ?1",
-                params![id, url],
-            )
-            .map_err(|e| CommandError::io("update subscription url", e))?;
-        if affected == 0 {
-            return Err(CommandError::resource_not_found(
-                "profile",
-                format!("no profile with id '{id}'"),
-            ));
-        }
-        Ok(())
-    })
-}
-
 pub fn set_auto_update(
     store: &Store,
     id: &str,
@@ -364,6 +373,7 @@ mod tests {
     fn a_never_fetched_subscription_is_due_immediately() {
         assert!(is_due(
             &profile(true, None, None),
+            None,
             utc("2026-01-01T00:00:00Z")
         ));
     }
@@ -372,49 +382,101 @@ mod tests {
     fn a_local_file_is_never_due() {
         let mut local = profile(true, None, None);
         local.url = None;
-        assert!(!is_due(&local, utc("2026-01-01T00:00:00Z")));
+        assert!(!is_due(&local, None, utc("2026-01-01T00:00:00Z")));
     }
 
     #[test]
     fn due_only_after_the_interval_has_elapsed() {
         let entry = profile(true, Some("2026-01-01T00:00:00Z"), Some(60));
-        assert!(!is_due(&entry, utc("2026-01-01T00:59:00Z")));
-        assert!(is_due(&entry, utc("2026-01-01T01:00:00Z")));
+        assert!(!is_due(&entry, None, utc("2026-01-01T00:59:00Z")));
+        assert!(is_due(&entry, None, utc("2026-01-01T01:00:00Z")));
     }
 
     #[test]
     fn auto_update_off_is_never_due() {
         assert!(!is_due(
             &profile(false, None, None),
+            None,
             utc("2026-01-01T00:00:00Z")
         ));
     }
 
     #[test]
-    fn touching_moves_the_timestamp_without_rewriting_the_content() {
-        // 审计项 H-1：订阅抓回来的内容和磁盘上一模一样时走这条 —— 这一轮确实
-        // 检查过了（`last_updated` 要动，否则 `is_due` 会让它每分钟重抓一次），
-        // 但内容既然没变就不该重写文件，更不该重载正在跑的实例。
+    fn a_failed_attempt_waits_out_a_full_interval() {
+        // 抓取失败不动 `last_updated`。只看它的话，一个坏掉的订阅到期之后
+        // 每次扫描（60 秒一次）都会重抓。
+        let entry = profile(true, Some("2026-01-01T00:00:00Z"), Some(60));
+        let attempt = Some(utc("2026-01-01T01:00:00Z"));
+        assert!(!is_due(&entry, attempt, utc("2026-01-01T01:01:00Z")));
+        assert!(!is_due(&entry, attempt, utc("2026-01-01T01:59:00Z")));
+        assert!(is_due(&entry, attempt, utc("2026-01-01T02:00:00Z")));
+
+        // 从没成功过的也一样。
+        let never = profile(true, None, Some(60));
+        assert!(!is_due(&never, attempt, utc("2026-01-01T01:01:00Z")));
+    }
+
+    #[test]
+    fn a_success_after_the_last_attempt_restarts_the_interval() {
+        // 失败之后用户手动更新成功了 —— 从较晚的那个时刻重新计时。
+        let entry = profile(true, Some("2026-01-01T01:30:00Z"), Some(60));
+        let attempt = Some(utc("2026-01-01T01:00:00Z"));
+        assert!(!is_due(&entry, attempt, utc("2026-01-01T02:00:00Z")));
+        assert!(is_due(&entry, attempt, utc("2026-01-01T02:30:00Z")));
+    }
+
+    #[test]
+    fn shared_intervals_are_sanitised_on_the_way_in() {
+        assert_eq!(interval_from_shared(0), None);
+        assert_eq!(interval_from_shared(-5), None);
+        assert_eq!(
+            interval_from_shared(1),
+            Some(MINIMUM_UPDATE_INTERVAL_MINUTES)
+        );
+        assert_eq!(interval_from_shared(720), Some(720));
+    }
+
+    const OLD_URL: &str = "https://example.invalid/old";
+    const NEW_URL: &str = "https://example.invalid/new";
+
+    #[test]
+    fn unchanged_content_still_moves_the_timestamp() {
+        // 审计项 H-1：抓回来的内容和磁盘上一模一样 —— 这一轮确实检查过了，
+        // 但调用方要靠返回的 `false` 知道不该重载正在跑的实例。
         let store = Store::open_in_memory().expect("in-memory store");
-        let created = create(&store, "sub", None, "{\"outbounds\":[]}").expect("create");
+        let created = create(&store, "sub", Some(OLD_URL.into()), "{}").expect("create");
         let before = find(&store, &created.id).expect("find").last_updated;
 
-        touch_last_updated(&store, &created.id).expect("touch");
+        let changed = store_fetched(&store, &created.id, OLD_URL, "{}").expect("store");
 
+        assert!(!changed);
         let after = find(&store, &created.id).expect("find").last_updated;
         assert!(after.is_some(), "the check itself is always recorded");
         assert_ne!(after, before, "the timestamp moved");
+    }
+
+    #[test]
+    fn a_new_url_and_its_content_land_together() {
+        let store = Store::open_in_memory().expect("in-memory store");
+        let created = create(&store, "sub", Some(OLD_URL.into()), "{}").expect("create");
+
+        let changed = store_fetched(&store, &created.id, NEW_URL, "{\"log\":{}}").expect("store");
+
+        assert!(changed);
+        let after = find(&store, &created.id).expect("find");
+        assert_eq!(after.url.as_deref(), Some(NEW_URL));
         assert_eq!(
             read_content(&store, &created.id).expect("content"),
-            "{\"outbounds\":[]}",
-            "the content file was left alone"
+            "{\"log\":{}}"
         );
     }
 
     #[test]
-    fn touching_a_missing_profile_is_an_error_not_a_silent_no_op() {
+    fn storing_into_a_missing_profile_fails_without_leaving_a_file() {
+        // 抓取期间档案被删掉了。
         let store = Store::open_in_memory().expect("in-memory store");
-        assert!(touch_last_updated(&store, "no-such-id").is_err());
+        assert!(store_fetched(&store, "no-such-id", NEW_URL, "{}").is_err());
+        assert!(!content_path("no-such-id").expect("path").exists());
     }
 
     #[test]

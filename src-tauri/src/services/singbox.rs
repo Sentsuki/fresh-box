@@ -601,7 +601,8 @@ fn build_start_options(store: &Store) -> StartOptions {
     let diagnostics = crate::config::app_settings::load_diagnostics(store);
     StartOptions {
         oom_killer_enabled: diagnostics.oom_killer_enabled,
-        oom_killer_disabled: false,
+        // proto 里是反着说的：`disabled` = 超限时只记报告，不断开连接。
+        oom_killer_disabled: !diagnostics.oom_killer_kill_connections,
         oom_memory_limit: i64::from(diagnostics.oom_memory_limit_mb).saturating_mul(1024 * 1024),
         power_report_enabled: diagnostics.power_report_enabled,
     }
@@ -848,10 +849,17 @@ mod tests {
 
         let options = build_start_options(&store);
         assert!(options.oom_killer_enabled);
-        assert!(!options.oom_killer_disabled);
+        assert!(
+            !options.oom_killer_disabled,
+            "connections are killed over the limit unless the user opts out"
+        );
         assert!(options.power_report_enabled);
         // MB → 字节，daemon 那边要的是字节。
         assert_eq!(options.oom_memory_limit, 2048 * 1024 * 1024);
+
+        settings.diagnostics.oom_killer_kill_connections = false;
+        crate::config::app_settings::save_app_settings(&store, &settings).expect("save");
+        assert!(build_start_options(&store).oom_killer_disabled);
     }
 
     #[test]

@@ -31,9 +31,10 @@ src-tauri/log
 src-tauri/config
 src-tauri/data
 *.db
-sing-box-1.14.0
+sing-box-1.14.10
 sing-box-for-desktop
 sing-box-dashboard
+sing-box-for-windows
 daemon-bundle
 
 # buf 生成的 protobuf 类型（pnpm gen:proto）

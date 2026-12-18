@@ -309,9 +309,18 @@ pub async fn import_profile_data(
         decoded.name
     };
     let url = Some(decoded.remote_path).filter(|path| !path.trim().is_empty());
+    // 自动更新设置是跟着订阅走的，对方怎么设这边就怎么设（`export_profile`
+    // 把它写进去就是为了这个）。本地文件没有地址，谈不上自动更新。
+    let is_subscription = url.is_some();
+    let auto_update = decoded.auto_update;
+    let interval = profiles::interval_from_shared(decoded.auto_update_interval);
     store
         .run_blocking(move |store| {
-            let entry = profiles::create(store, &name, url, &decoded.config)?;
+            let mut entry = profiles::create(store, &name, url, &decoded.config)?;
+            if is_subscription {
+                profiles::set_auto_update(store, &entry.id, auto_update, interval)?;
+                entry = profiles::find(store, &entry.id)?;
+            }
             result_for(store, entry)
         })
         .await
@@ -400,10 +409,8 @@ fn profile_lock(id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     guard.entry(id.to_string()).or_default().clone()
 }
 
-/// 抓取 → 校验 → 内容变了才写盘并重载 → 刷新 `last_updated`。用户点的「更新」
-/// 和后台调度器共用这一条，两边不再各写一份。
-///
-/// 返回内容是否真的变了 —— 调度器据此决定要不要通知前端刷新列表。
+/// 按档案现有的地址刷新一次。用户点的「更新」和后台调度器共用这一条，两边
+/// 不再各写一份。返回内容是否真的变了。
 async fn refresh_subscription(
     singbox: &crate::services::singbox::SingboxState,
     store: &Store,
@@ -412,8 +419,6 @@ async fn refresh_subscription(
     let lock = profile_lock(id);
     let _guard = lock.lock().await;
 
-    // 三段：查库 → 抓网络 → 写库。两头是同步 I/O，走阻塞线程池；中间那段
-    // 本来就得在锁外（抓取可能要 30 秒）。
     let lookup_id = id.to_string();
     let profile = store
         .run_blocking(move |store| profiles::find(store, &lookup_id))
@@ -421,29 +426,31 @@ async fn refresh_subscription(
     let url = profile.url.ok_or_else(|| {
         CommandError::resource_not_found("subscription", format!("'{}' has no URL", profile.name))
     })?;
-    let content = fetch_subscription(&url).await?;
+    fetch_and_store(singbox, store, id, url).await
+}
 
-    let id = id.to_string();
-    let write_id = id.clone();
-    // 内容和上次一模一样就不写盘、也不重载 —— 对齐官方的
-    // `if (oldContent !== remoteContent)`。订阅提供方大多每次返回相同内容，
-    // 无条件重载等于每个更新周期都把隧道断一次。
-    // 读不出旧内容（内容文件丢了）按「变了」处理，那本来就该重新落盘。
+/// 抓取 → 校验 → 落库 → 内容变了才重载。调用方必须已经持有 `profile_lock(id)`。
+///
+/// 抓取或校验失败时什么都不改：原来的地址、内容、`last_updated` 全部保留。
+///
+/// 内容和上次一模一样就不重载 —— 对齐官方的 `if (oldContent !== remoteContent)`。
+/// 订阅提供方大多每次返回相同内容，无条件重载等于每个更新周期都把隧道断一次。
+async fn fetch_and_store(
+    singbox: &crate::services::singbox::SingboxState,
+    store: &Store,
+    id: &str,
+    url: String,
+) -> Result<bool, CommandError> {
+    // 网络 I/O 在数据库锁之外（抓取可能要 30 秒）；写库是同步 I/O，走阻塞
+    // 线程池。
+    let content = fetch_subscription(&url).await?;
+    let write_id = id.to_string();
     let changed = store
-        .run_blocking(move |store| {
-            let previous = profiles::read_content(store, &write_id).ok();
-            let changed = previous.as_deref() != Some(content.as_str());
-            if changed {
-                profiles::replace_content(store, &write_id, &content)?;
-            } else {
-                profiles::touch_last_updated(store, &write_id)?;
-            }
-            Ok(changed)
-        })
+        .run_blocking(move |store| profiles::store_fetched(store, &write_id, &url, &content))
         .await?;
 
     if changed {
-        reload_if_selected_and_running(singbox, store, &id).await;
+        reload_if_selected_and_running(singbox, store, id).await;
     }
     Ok(changed)
 }
@@ -482,10 +489,16 @@ async fn reload_if_selected_and_running(
 
 // ── 改 / 删 / 打开 ──────────────────────────────────────────────────────────
 
+/// 换订阅地址，并**立即**从新地址抓一次。
+///
+/// 以前只改数据库里的那一列：界面显示新地址，跑的却还是旧地址的内容，没开
+/// 自动更新的话会一直这样下去。现在对齐官方客户端 —— 新地址抓不下来或者内容
+/// 通不过校验，整个修改就不生效，原来的地址和内容都还在。
 #[tauri::command]
 #[specta::specta]
 pub async fn edit_subscription_url(
     store: State<'_, Store>,
+    singbox: State<'_, crate::services::singbox::SingboxState>,
     id: String,
     url: String,
 ) -> Result<Vec<profiles::Profile>, CommandError> {
@@ -493,12 +506,18 @@ pub async fn edit_subscription_url(
     if trimmed.is_empty() {
         return Err(CommandError::validation("Subscription URL cannot be empty"));
     }
-    store
-        .run_blocking(move |store| {
-            profiles::set_url(store, &id, &trimmed)?;
-            profiles::list(store)
-        })
-        .await
+
+    let lock = profile_lock(&id);
+    let _guard = lock.lock().await;
+
+    let lookup_id = id.clone();
+    let current = store
+        .run_blocking(move |store| profiles::find(store, &lookup_id))
+        .await?;
+    if current.url.as_deref() != Some(trimmed.as_str()) {
+        fetch_and_store(singbox.inner(), store.inner(), &id, trimmed).await?;
+    }
+    store.run_blocking(profiles::list).await
 }
 
 #[tauri::command]
@@ -576,9 +595,13 @@ const AUTO_UPDATE_CHECK_INTERVAL: std::time::Duration = std::time::Duration::fro
 /// 启动后台自动更新循环。应用启动时调一次，跑满进程生命周期。
 ///
 /// 单个订阅刷新失败（网络错误、拉回来的内容没过 `check_config`……）只记日志
-/// 并跳过，不影响这一轮的其他订阅，下一轮到期再试。
+/// 并跳过，不影响这一轮的其他订阅，等满一个完整周期再试。
 pub fn spawn_auto_update_scheduler(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
+        // 每个订阅上次**尝试**自动更新的时刻。失败不会动 `last_updated`，只看
+        // 那个的话，坏掉的订阅到期后每次扫描（60 秒一次）都会重抓。只放内存：
+        // 重启之后立刻补试一次是合理的。
+        let mut attempts = std::collections::HashMap::new();
         loop {
             tokio::time::sleep(AUTO_UPDATE_CHECK_INTERVAL).await;
 
@@ -595,10 +618,14 @@ pub fn spawn_auto_update_scheduler(app: tauri::AppHandle) {
                 continue;
             };
 
+            attempts.retain(|id, _| all.iter().any(|profile| &profile.id == id));
+
             let now = chrono::Utc::now();
             let due: Vec<String> = all
                 .iter()
-                .filter(|profile| profiles::is_due(profile, now))
+                .filter(|profile| {
+                    profiles::is_due(profile, attempts.get(&profile.id).copied(), now)
+                })
                 .map(|profile| profile.id.clone())
                 .collect();
             if due.is_empty() {
@@ -610,6 +637,7 @@ pub fn spawn_auto_update_scheduler(app: tauri::AppHandle) {
             // `refresh_subscription` 里就地做完了 —— 前端不再需要参与。
             let mut any_refreshed = false;
             for id in due {
+                attempts.insert(id.clone(), chrono::Utc::now());
                 match refresh_subscription(&singbox, &store, &id).await {
                     Ok(_) => any_refreshed = true,
                     Err(e) => {

@@ -279,6 +279,7 @@ const appSettingsSchema = section({
   diagnostics: section({
     oom_killer_enabled: v.fallback(v.boolean(), false),
     oom_memory_limit_mb: v.fallback(v.number(), 200),
+    oom_killer_kill_connections: v.fallback(v.boolean(), true),
     power_report_enabled: v.fallback(v.boolean(), false),
   }),
 });

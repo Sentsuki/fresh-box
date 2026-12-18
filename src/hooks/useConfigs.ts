@@ -234,9 +234,10 @@ export function useConfigs() {
     [run, toastSuccess],
   );
 
+  /** 后端会立即从新地址抓一次；失败则地址和内容都不变，返回 `false`。 */
   const editSubscription = useCallback(
     async (id: string, newUrl: string) => {
-      await run("Error updating subscription URL", async () => {
+      return run("Error updating subscription URL", async () => {
         const profiles = await editSubscriptionUrl(id, newUrl);
         useConfigStore.getState().setProfiles(profiles);
         toastSuccess("Updated subscription URL");

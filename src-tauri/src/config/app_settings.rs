@@ -107,10 +107,12 @@ pub struct UpdateSettings {
 /// （`host.ts` 的 `setOOMKillerEnabled`/`setOOMMemoryLimitMB`/
 /// `setPowerReportEnabled`）。
 ///
-/// 曾经还有一个 `oom_killer_kill_connections`：设置页能开、会持久化、类型里也
-/// 有 —— 但 `StartOptions` proto 根本没这个字段，`build_start_options` 也从不
-/// 读它。纯粹的死开关，用户打开什么都不会发生（审计项 M-11），阶段 5 删除。 Both are off by default, same as
-/// the daemon's own `StartOptions::default()` fresh-box used to always send
+/// `oom_killer_kill_connections` 在 proto 里叫 `oom_killer_disabled`，**含义
+/// 相反**（由 `build_start_options` 取反）。它曾经因为「proto 里没有对应字段」
+/// 被当成死开关删掉过（审计项 M-11），那个判断是错的：删掉之后实际行为一直是
+/// 「超限就断开所有连接」，只是用户看不到也关不掉。
+///
+/// Both reports are off by default, same as the daemon's own `StartOptions::default()` fresh-box used to always send
 /// — enabling either only takes effect the next time sing-box (re)starts,
 /// same as fresh-box's other startup-only options (e.g. the TUN stack
 /// setting).
@@ -122,6 +124,8 @@ pub struct DiagnosticsSettings {
     /// 会拒绝导出 64 位整数——它在 JS 里是 `number`，超过 2^53 会静默丢精度。
     /// 这个字段本来也不该有负数或天文数字。
     pub oom_memory_limit_mb: u32,
+    /// 超过内存上限时断开所有连接来释放内存；关掉则只记录报告。
+    pub oom_killer_kill_connections: bool,
     pub power_report_enabled: bool,
 }
 
@@ -130,6 +134,8 @@ impl Default for DiagnosticsSettings {
         Self {
             oom_killer_enabled: false,
             oom_memory_limit_mb: 200,
+            // 和官方客户端的默认值一致，也和这个开关存在之前的实际行为一致。
+            oom_killer_kill_connections: true,
             power_report_enabled: false,
         }
     }

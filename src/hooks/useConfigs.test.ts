@@ -200,6 +200,39 @@ describe("订阅", () => {
     expect(toasts.warning).toHaveLength(0);
   });
 
+  it("改地址成功后用后端返回的列表，并报告成功", async () => {
+    useConfigStore.setState({ profiles: [profile("sub", "https://x/old")] });
+    api.editSubscriptionUrl = async () => [profile("sub", "https://x/new")];
+
+    const { result: hook } = renderHook(() => useConfigs());
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await hook.current.editSubscription("sub", "https://x/new");
+    });
+
+    expect(saved).toBe(true);
+    expect(useConfigStore.getState().profiles[0].url).toBe("https://x/new");
+  });
+
+  it("新地址抓不下来时保留原地址，并告诉表单没存上", async () => {
+    // 后端改地址时会立即抓一次，失败就整个不生效。表单靠这个 `false` 决定
+    // 不关闭 —— 否则用户刚输入的地址就丢了。
+    useConfigStore.setState({ profiles: [profile("sub", "https://x/old")] });
+    api.editSubscriptionUrl = async () => {
+      throw new Error("HTTP error 404");
+    };
+
+    const { result: hook } = renderHook(() => useConfigs());
+    let saved: boolean | undefined;
+    await act(async () => {
+      saved = await hook.current.editSubscription("sub", "https://x/bad");
+    });
+
+    expect(saved).toBe(false);
+    expect(toasts.error[0]).toContain("404");
+    expect(useConfigStore.getState().profiles[0].url).toBe("https://x/old");
+  });
+
   it("空 URL 直接拒绝", async () => {
     const spy = vi.fn(async () => result([]));
     api.addSubscription = spy;
