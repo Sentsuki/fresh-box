@@ -22,12 +22,21 @@ use tauri::{Manager, State};
 
 // ── 订阅抓取用的共享 HTTP 客户端 ────────────────────────────────────────────
 
+/// 很多订阅服务按 UA 里有没有 `sing-box`（以及后面的版本号）决定返回哪种格式的
+/// 配置，所以必须带上它。形状对齐官方客户端的
+/// `SFW (sing-box <版本>; language <语言>)`。
+///
+/// 用应用自己的版本号：发布流程保证它等于打包进去的 sing-box 版本
+/// （`.github/scripts/configure-release.mjs`）。
+const SUBSCRIPTION_USER_AGENT: &str =
+    concat!("fresh-box (sing-box ", env!("CARGO_PKG_VERSION"), ")");
+
 static SUBSCRIPTION_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 fn subscription_client() -> &'static reqwest::Client {
     SUBSCRIPTION_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
-            .user_agent("fresh-box")
+            .user_agent(SUBSCRIPTION_USER_AGENT)
             .timeout(std::time::Duration::from_secs(30))
             .build()
             .expect("Failed to initialize the subscription HTTP client")
@@ -71,6 +80,75 @@ async fn read_limited_response(
     String::from_utf8(buf).map_err(|e| {
         CommandError::validation(format!("Subscription response is not valid UTF-8: {e}"))
     })
+}
+
+/// 出错响应最多读这么多：只为了凑一句提示，够覆盖 HTML 头部的标题就行。
+const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
+
+/// 提示里最多放多少个字符的响应内容，和官方客户端一致。
+const MAX_ERROR_DETAIL_CHARS: usize = 512;
+
+/// 把一个非 2xx 的订阅响应变成报错。
+///
+/// 服务器常把真正的原因（订阅过期、流量用完、token 无效……）写在响应内容里，
+/// 只报状态码的话用户只能猜。读响应本身出错就用已经读到的部分 —— 状态码才是
+/// 主要信息，不该让它被一个次要的读取错误盖掉。
+async fn subscription_http_error(response: reqwest::Response) -> CommandError {
+    let status = response.status();
+    let is_html = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.to_ascii_lowercase().contains("html"));
+
+    let mut stream = response.bytes_stream();
+    let mut body: Vec<u8> = Vec::new();
+    while body.len() < MAX_ERROR_BODY_BYTES {
+        let Some(Ok(chunk)) = stream.next().await else {
+            break;
+        };
+        body.extend_from_slice(&chunk);
+    }
+    body.truncate(MAX_ERROR_BODY_BYTES);
+
+    match error_detail(&String::from_utf8_lossy(&body), is_html) {
+        // 有些服务器的内容就是把状态短语重复一遍，不必说两次。
+        Some(detail) if Some(detail.as_str()) != status.canonical_reason() => {
+            CommandError::network(format!("HTTP error {status}: {detail}"))
+        }
+        _ => CommandError::network(format!("HTTP error {status}")),
+    }
+}
+
+/// 从出错响应的内容里提炼一行能放进提示的话；没有可用的就是 `None`。
+///
+/// HTML（Cloudflare 拦截页之类）只取标题，否则提示里全是标签。
+fn error_detail(body: &str, is_html: bool) -> Option<String> {
+    let body = body.trim_start_matches('\u{feff}').trim_start();
+    // 只改 ASCII 大小写，字节偏移和原文一致，可以直接拿来切片。
+    let lower = body.to_ascii_lowercase();
+    let text = if is_html || lower.starts_with("<!doctype html") || lower.starts_with("<html") {
+        let tag = lower.find("<title")?;
+        let start = tag + lower[tag..].find('>')? + 1;
+        let end = start + lower[start..].find("</title")?;
+        &body[start..end]
+    } else {
+        body
+    };
+
+    let line = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if line.is_empty() {
+        return None;
+    }
+    let mut detail: String = line.chars().take(MAX_ERROR_DETAIL_CHARS).collect();
+    if detail.len() < line.len() {
+        detail.push('…');
+    }
+    Some(detail)
 }
 
 /// 从订阅 URL 派生一个**显示名**。
@@ -340,10 +418,7 @@ async fn fetch_subscription(url: &str) -> Result<String, CommandError> {
         .map_err(|e| CommandError::network(format!("Failed to fetch subscription: {e}")))?;
 
     if !response.status().is_success() {
-        return Err(CommandError::network(format!(
-            "HTTP error {}",
-            response.status()
-        )));
+        return Err(subscription_http_error(response).await);
     }
 
     let content = read_limited_response(response, MAX_SUBSCRIPTION_BYTES).await?;
@@ -657,6 +732,93 @@ pub fn spawn_auto_update_scheduler(app: tauri::AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn error_detail_collapses_text_onto_one_line() {
+        assert_eq!(
+            error_detail("  订阅已过期\r\n\r\n  请续费 \n", false).as_deref(),
+            Some("订阅已过期 请续费")
+        );
+        assert_eq!(error_detail("", false), None);
+        assert_eq!(error_detail(" \r\n\t\0", false), None);
+    }
+
+    #[test]
+    fn error_detail_is_cut_by_characters_not_bytes() {
+        let exact = "流".repeat(MAX_ERROR_DETAIL_CHARS);
+        assert_eq!(error_detail(&exact, false), Some(exact.clone()));
+        assert_eq!(
+            error_detail(&format!("{exact}量"), false),
+            Some(format!("{exact}…"))
+        );
+    }
+
+    #[test]
+    fn error_detail_takes_only_the_title_of_an_html_page() {
+        let page = "<!DOCTYPE html><html><head>\n<TITLE lang=\"en\">Attention\n Required!</TITLE></head><body>İ noise</body></html>";
+        // 有没有正确的 Content-Type 都一样。
+        for is_html in [true, false] {
+            assert_eq!(
+                error_detail(page, is_html).as_deref(),
+                Some("Attention Required!")
+            );
+        }
+        // 没有标题（或者被截断了）就只报状态码，不要把标签倒进提示里。
+        assert_eq!(error_detail("<html><body>nope</body></html>", true), None);
+        assert_eq!(error_detail("<html><title>cut off", true), None);
+    }
+
+    /// 起一个只答一次的本地服务器，返回（抓取结果，它收到的请求）。
+    async fn fetch_from_stub(response: &'static str) -> (Result<String, CommandError>, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let url = format!("http://{}/sub", listener.local_addr().expect("addr"));
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut request = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut buf).await.expect("read");
+                assert_ne!(n, 0, "client hung up before finishing the request");
+                request.extend_from_slice(&buf[..n]);
+            }
+            socket.write_all(response.as_bytes()).await.expect("write");
+            String::from_utf8(request).expect("request is text")
+        });
+        let result = fetch_subscription(&url).await;
+        (result, server.await.expect("stub server"))
+    }
+
+    #[tokio::test]
+    async fn a_rejected_subscription_reports_why_and_identifies_as_sing_box() {
+        let (result, request) = fetch_from_stub(
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 13\r\nConnection: close\r\n\r\ntoken expired",
+        )
+        .await;
+
+        let message = result.expect_err("403 is an error").to_string();
+        assert!(
+            message.contains("403 Forbidden: token expired"),
+            "{message}"
+        );
+        // 服务端靠这一段认出该返回 sing-box 格式。
+        let expected = format!("fresh-box (sing-box {})", env!("CARGO_PKG_VERSION"));
+        assert!(request.contains(&expected), "{request}");
+    }
+
+    #[tokio::test]
+    async fn a_truncated_error_body_does_not_hide_the_status() {
+        let (result, _) = fetch_from_stub(
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 999\r\nConnection: close\r\n\r\nBad Gateway",
+        )
+        .await;
+
+        let message = result.expect_err("502 is an error").to_string();
+        assert!(message.ends_with("HTTP error 502 Bad Gateway"), "{message}");
+    }
 
     #[test]
     fn display_name_comes_from_the_url_tail() {
