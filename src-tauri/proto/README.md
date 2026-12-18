@@ -19,7 +19,7 @@
 什么。
 
 **第二层：vendor 了但不给前端。** 进了方法表不等于 webview 能调，那由
-`build.rs` 的 `EXPOSED` 白名单决定（目前 15 条）。`DesktopService` 和
+`build.rs` 的 `EXPOSED` 白名单决定（目前 16 条）。`DesktopService` 和
 `ManagedService` 整个不对前端开放，它们的能力走 host 域的命令。理由见
 `EXPOSED` 自己的文档注释。
 

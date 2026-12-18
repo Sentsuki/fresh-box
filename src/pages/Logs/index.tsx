@@ -81,7 +81,7 @@ export default function Logs() {
             <Button
               icon={<DismissRegular />}
               variant="subtle"
-              onClick={clearLogs}
+              onClick={() => void clearLogs()}
             >
               Clear
             </Button>

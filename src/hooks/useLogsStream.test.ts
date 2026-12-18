@@ -19,6 +19,9 @@ const hooks = vi.hoisted(() => ({
   priorityFails: false,
   started: 0,
   stopped: 0,
+  clearLogs: vi.fn(async () => ({})),
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
 }));
 
 vi.mock("../daemon/subscription", () => ({
@@ -40,7 +43,10 @@ vi.mock("../daemon/subscription", () => ({
   },
 }));
 vi.mock("../daemon/clients", () => ({
-  startedService: { subscribeLog: vi.fn() },
+  startedService: {
+    subscribeLog: vi.fn(),
+    clearLogs: hooks.clearLogs,
+  },
 }));
 vi.mock("../services/api", () => ({
   loadPriorityConfig: async () => {
@@ -52,7 +58,11 @@ vi.mock("../services/api", () => ({
   },
 }));
 vi.mock("./useToast", () => ({
-  useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }),
+  useToast: () => ({
+    success: hooks.toastSuccess,
+    error: hooks.toastError,
+    info: vi.fn(),
+  }),
 }));
 
 import {
@@ -69,6 +79,9 @@ beforeEach(() => {
   hooks.priorityFails = false;
   hooks.started = 0;
   hooks.stopped = 0;
+  hooks.clearLogs.mockReset().mockResolvedValue({});
+  hooks.toastSuccess.mockClear();
+  hooks.toastError.mockClear();
   useLogsStore.getState().clearLogs();
   useLogsStore.getState().setStreamStatus("disconnected");
   useLogsStore.getState().setSearch("");
@@ -167,6 +180,31 @@ describe("daemon 重发完整历史时", () => {
     useLogsStore.getState().setIsPaused(true);
     hooks.emitLog(history("a", "b"));
     expect(visible()).toEqual(["a"]);
+  });
+});
+
+describe("清空", () => {
+  it("连 daemon 那边的历史一起清", async () => {
+    // 只清页面的话，窗口关掉再打开，daemon 会把整段历史重发回来。
+    hooks.emitLog(log("old"));
+    useLogsStore.getState().flushBuffer();
+    const { result } = renderHook(() => useLogsStream());
+
+    await act(() => result.current.clearLogs());
+
+    expect(hooks.clearLogs).toHaveBeenCalledTimes(1);
+    expect(useLogsStore.getState().logs).toHaveLength(0);
+    expect(hooks.toastSuccess).toHaveBeenCalled();
+  });
+
+  it("daemon 没清掉就如实说，不报成功", async () => {
+    hooks.clearLogs.mockRejectedValue(new Error("pipe closed"));
+    const { result } = renderHook(() => useLogsStream());
+
+    await act(() => result.current.clearLogs());
+
+    expect(hooks.toastSuccess).not.toHaveBeenCalled();
+    expect(hooks.toastError.mock.calls[0][0]).toContain("pipe closed");
   });
 });
 

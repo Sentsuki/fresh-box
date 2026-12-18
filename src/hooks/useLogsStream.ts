@@ -4,6 +4,7 @@ import type { LogEntry, LogLevel } from "../types/app";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useToast } from "./useToast";
 import { loadPriorityConfig } from "../services/api";
+import { getErrorMessage } from "../services/tauri";
 import { startedService } from "../daemon/clients";
 import {
   createStreamController,
@@ -170,7 +171,7 @@ export function useLogsStream() {
   const typeFilter = useSettingsStore((s) => s.settings.logs.type_filter);
   const setLogTypeFilter = useSettingsStore((s) => s.setLogTypeFilter);
 
-  const { success, info } = useToast();
+  const { success, error, info } = useToast();
 
   // Flush the buffer into reactive state every 100 ms.
   useEffect(() => {
@@ -203,10 +204,17 @@ export function useLogsStream() {
     [logs],
   );
 
-  const clearLogs = useCallback(() => {
+  const clearLogs = useCallback(async () => {
     clearLogsState();
-    success("Logs cleared");
-  }, [clearLogsState, success]);
+    // daemon 自己也留着一份历史，每次订阅都会整段重发 —— 只清页面的话，窗口
+    // 关掉再打开，刚清掉的日志又全回来了。
+    try {
+      await startedService.clearLogs({});
+      success("Logs cleared");
+    } catch (err) {
+      error(`Failed to clear logs: ${getErrorMessage(err)}`);
+    }
+  }, [clearLogsState, success, error]);
 
   const downloadLogs = useCallback(() => {
     if (logs.length === 0) {
