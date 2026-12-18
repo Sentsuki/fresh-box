@@ -8,7 +8,6 @@ use crate::store::Store;
 use tauri::State;
 
 #[tauri::command]
-#[specta::specta]
 pub async fn load_exit_expect(
     store: State<'_, Store>,
     profile_id: String,
@@ -20,7 +19,6 @@ pub async fn load_exit_expect(
 
 /// `node` 为 `None` 表示取消这个组的期望。返回改完之后的整张表。
 #[tauri::command]
-#[specta::specta]
 pub async fn set_exit_expect(
     store: State<'_, Store>,
     profile_id: String,

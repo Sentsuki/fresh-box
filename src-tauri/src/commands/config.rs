@@ -211,13 +211,11 @@ fn open_with_system(path: &str) -> Result<(), CommandError> {
 // ── 设置 ────────────────────────────────────────────────────────────────────
 
 #[tauri::command]
-#[specta::specta]
 pub async fn open_app_directory() -> Result<(), CommandError> {
     open_with_system(&crate::config::get_app_data_root()?.to_string_lossy())
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn load_app_settings(store: State<'_, Store>) -> Result<AppSettings, CommandError> {
     store
         .run_blocking(crate::config::app_settings::load_app_settings)
@@ -225,7 +223,6 @@ pub async fn load_app_settings(store: State<'_, Store>) -> Result<AppSettings, C
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn save_app_settings(
     store: State<'_, Store>,
     backend_prefs: State<'_, crate::config::app_settings::BackendPrefsState>,
@@ -244,7 +241,6 @@ pub async fn save_app_settings(
 // ── 档案列表 ────────────────────────────────────────────────────────────────
 
 #[tauri::command]
-#[specta::specta]
 pub async fn list_profiles(
     store: State<'_, Store>,
 ) -> Result<Vec<profiles::Profile>, CommandError> {
@@ -272,7 +268,6 @@ fn result_for(
 // ── 导入 / 抓取 ─────────────────────────────────────────────────────────────
 
 #[tauri::command]
-#[specta::specta]
 pub async fn import_profile_file(
     store: State<'_, Store>,
     source_path: String,
@@ -314,7 +309,6 @@ pub async fn import_profile_file(
 /// 编解码是 daemon 的事（`daemon::profile`），读库、读内容文件、落盘是这边的
 /// 事 —— webview 碰不到文件系统，所以路径由前端在保存对话框里选好传进来。
 #[tauri::command]
-#[specta::specta]
 pub async fn export_profile(
     store: State<'_, Store>,
     id: String,
@@ -366,7 +360,6 @@ pub async fn export_profile(
 /// 配置，这个吃的是 libbox 打包过的形式，解开之后同样过一遍 `check_config`
 /// 再入库 —— 分享来的东西更不该被当成可信输入。
 #[tauri::command]
-#[specta::specta]
 pub async fn import_profile_data(
     store: State<'_, Store>,
     source_path: String,
@@ -428,7 +421,6 @@ async fn fetch_subscription(url: &str) -> Result<String, CommandError> {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn add_subscription(
     store: State<'_, Store>,
     url: String,
@@ -445,7 +437,6 @@ pub async fn add_subscription(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn update_subscription(
     store: State<'_, Store>,
     singbox: State<'_, crate::services::singbox::SingboxState>,
@@ -564,7 +555,6 @@ async fn reload_if_running(
 /// 自动更新的话会一直这样下去。现在对齐官方客户端 —— 新地址抓不下来或者内容
 /// 通不过校验，整个修改就不生效，原来的地址和内容都还在。
 #[tauri::command]
-#[specta::specta]
 pub async fn edit_subscription_url(
     store: State<'_, Store>,
     singbox: State<'_, crate::services::singbox::SingboxState>,
@@ -590,7 +580,6 @@ pub async fn edit_subscription_url(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn set_subscription_auto_update(
     store: State<'_, Store>,
     id: String,
@@ -606,7 +595,6 @@ pub async fn set_subscription_auto_update(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn rename_profile(
     store: State<'_, Store>,
     id: String,
@@ -625,7 +613,6 @@ pub async fn rename_profile(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn delete_profile(
     store: State<'_, Store>,
     singbox: State<'_, crate::services::singbox::SingboxState>,
@@ -652,7 +639,6 @@ pub async fn delete_profile(
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn open_config_file(store: State<'_, Store>, id: String) -> Result<(), CommandError> {
     // 存在性通过 `read_content` 确认（它会区分「没这个档案」和「内容文件丢了」），
     // 它要读一整份配置文件 —— 进阻塞线程池。`open_with_system` 留在外面，和

@@ -8,7 +8,6 @@ use crate::errors::CommandError;
 /// `true` if fresh-box is currently registered to launch at Windows
 /// startup (a registry Run-key entry, via `tauri-plugin-autostart`).
 #[tauri::command]
-#[specta::specta]
 pub fn is_autostart_enabled(app: AppHandle) -> Result<bool, CommandError> {
     app.autolaunch()
         .is_enabled()
@@ -20,7 +19,6 @@ pub fn is_autostart_enabled(app: AppHandle) -> Result<bool, CommandError> {
 /// (and start hidden in the tray instead of showing the main window — see
 /// its doc comment).
 #[tauri::command]
-#[specta::specta]
 pub fn enable_autostart(app: AppHandle) -> Result<(), CommandError> {
     app.autolaunch()
         .enable()
@@ -28,7 +26,6 @@ pub fn enable_autostart(app: AppHandle) -> Result<(), CommandError> {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub fn disable_autostart(app: AppHandle) -> Result<(), CommandError> {
     app.autolaunch()
         .disable()
@@ -40,7 +37,6 @@ pub fn disable_autostart(app: AppHandle) -> Result<(), CommandError> {
 /// re-tints an already-applied Mica surface on its own for the *system*
 /// theme changing, not for fresh-box's own light/dark toggle.
 #[tauri::command]
-#[specta::specta]
 pub fn update_mica_theme(window: tauri::Window, is_light: Option<bool>) {
     #[cfg(target_os = "windows")]
     {

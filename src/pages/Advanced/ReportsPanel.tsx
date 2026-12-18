@@ -61,7 +61,12 @@ export function ReportsPanel({
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const listKey = queryKeys.reports(kind);
-  const reports = useQuery({ queryKey: listKey, queryFn: api.list });
+  const reports = useQuery({
+    queryKey: listKey,
+    // 包一层：生成的命令最后都有个可选的 `options`，直接传会把 react-query 的
+    // 上下文当成它。`list` 的类型没写这个参数，编译器拦不住。
+    queryFn: () => api.list(),
+  });
 
   const files = useQuery({
     queryKey: queryKeys.reportFiles(kind, selected?.id ?? ""),

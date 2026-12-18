@@ -87,7 +87,7 @@ export function CoreInfoGroup() {
   });
 
   const destroy = useMutation({
-    mutationFn: destroyWorkingDirectory,
+    mutationFn: () => destroyWorkingDirectory(),
     onSuccess: () => {
       setConfirming(false);
       toast.success("Working directory destroyed");

@@ -35,7 +35,6 @@ pub struct WorkingDirectoryView {
 
 /// 当前连着的 daemon 的版本。
 #[tauri::command]
-#[specta::specta]
 pub async fn get_core_info(state: State<'_, SingboxState>) -> Result<CoreInfo, CommandError> {
     let connection = get_connection(state.inner()).await?;
     let info = connection.daemon_info().await?;
@@ -50,7 +49,6 @@ pub async fn get_core_info(state: State<'_, SingboxState>) -> Result<CoreInfo, C
 /// 本身就慢 —— 前端当作一次「慢读」来画（转圈 / 失败显示 Unavailable），别
 /// 拿它轮询。
 #[tauri::command]
-#[specta::specta]
 pub async fn get_working_directory(
     state: State<'_, SingboxState>,
 ) -> Result<WorkingDirectoryView, CommandError> {
@@ -74,7 +72,6 @@ pub async fn get_working_directory(
 /// 的 `FailedPrecondition`），所以先查一遍再调，中间被别处启动了也删不掉。
 /// 提前查只是为了给出一句人话，而不是把 gRPC 的状态码摆到用户脸上。
 #[tauri::command]
-#[specta::specta]
 pub async fn destroy_working_directory(state: State<'_, SingboxState>) -> Result<(), CommandError> {
     if crate::services::singbox::get_daemon_state(state.inner()).running() {
         return Err(CommandError::InvalidState(

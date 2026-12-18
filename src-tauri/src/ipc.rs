@@ -105,11 +105,15 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         // 改每一个调用点，而收益只是换个错误表达方式。`CommandError` 的
         // 判别式联合仍然会导出，`getErrorKind` 照样能按 `kind` 分支。
         .error_handling(tauri_specta::ErrorHandlingMode::Throw)
+        // 一个类型只导出一份。默认会把带 `#[serde(default)]` /
+        // `skip_serializing_if` 的类型拆成 `Foo_Serialize` 和 `Foo_Deserialize`，
+        // 前端两个方向用的是同一个形状，拆开只会让每处都要挑一份。
+        .disable_serde_phases()
 }
 
 /// 装好的 invoke handler：host 域走 specta，`daemon_*` 走原生 handler。
 pub fn invoke_handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 'static {
-    // rc.25 的 `invoke_handler(&self)` 返回 `impl ... + 'static`，但在 edition
+    // rc.30 的 `invoke_handler(&self)` 返回 `impl ... + 'static`，但在 edition
     // 2024 的 RPIT 捕获规则下它仍然捕获了 `&self` 的生命周期（编译器提示的
     // "overcapturing"，要上游加 `+ use<R>` 才能修）。所以 builder 必须活得和
     // 返回的闭包一样久 —— 它本来就是一份进程级、只读的描述，放进 `OnceLock`
