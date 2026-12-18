@@ -533,7 +533,7 @@ async fn fetch_and_store(
 /// 内容变了、而且变的正好是正在跑的那份 —— 就地重载。
 ///
 /// 看的是**正在跑**的那份，不是选中的那份：两者可能不一致（见
-/// `settings::RunningProfile`），照选中的判断会把用户没在用的配置重载上去。
+/// `settings::last_started_profile`），照选中的判断会把用户没在用的配置重载上去。
 ///
 /// 这条策略必须住在后端：以前它只写在前端的 `useConfigs.updateSubscription`
 /// 里，于是后台自动更新命中正在跑的配置时，新内容进了磁盘、隧道里跑的还是旧

@@ -55,13 +55,9 @@ impl Store {
         let connection =
             Connection::open(&path).map_err(|e| CommandError::io("open fresh-box.db", e))?;
         schema::migrate(&connection)?;
-        let store = Self {
+        Ok(Self {
             connection: Arc::new(Mutex::new(connection)),
-        };
-        if let Err(e) = settings::adopt_legacy_clash_mode(&store) {
-            tracing::warn!(error = ?e, "failed to carry over the remembered clash mode");
-        }
-        Ok(store)
+        })
     }
 
     #[cfg(test)]

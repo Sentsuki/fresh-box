@@ -24,7 +24,7 @@
 // the last config on its own, see `Daemon.restore()` upstream).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -36,7 +36,7 @@ use crate::daemon::desktop_api::{DaemonOwnership, StartOptions};
 use crate::daemon::{DaemonClient, DaemonConnection};
 use crate::errors::CommandError;
 use crate::store::Store;
-use crate::store::settings::{self, RunningProfile};
+use crate::store::settings;
 
 /// The Tauri event name every `ConnectionPhase` change is published under.
 const DAEMON_STATE_EVENT: &str = "daemon-state-changed";
@@ -157,10 +157,6 @@ pub struct SingboxState {
     /// 下一次连接尝试是用户点出来的，该让他看见「正在连接」——
     /// 见 `should_announce_connecting`。
     retry_requested: Arc<AtomicBool>,
-    /// 每次启动/重载领一个号，用来认出「自己已经被更晚的一次取代了」。
-    start_seq: Arc<AtomicU64>,
-    /// 还没返回的 `StartService` 数量，见 `StartInFlight`。
-    starts_in_flight: Arc<AtomicUsize>,
     /// Set once, right before a real app exit, so the loop stops instead of
     /// immediately reconnecting when `cleanup_process` tears the connection
     /// down out from under it. NOT set by every `cleanup_process` call (see
@@ -177,8 +173,6 @@ impl SingboxState {
             phase_rx,
             retry: Arc::new(Notify::new()),
             retry_requested: Arc::new(AtomicBool::new(false)),
-            start_seq: Arc::new(AtomicU64::new(0)),
-            starts_in_flight: Arc::new(AtomicUsize::new(0)),
             shutting_down: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -190,39 +184,15 @@ impl Default for SingboxState {
     }
 }
 
-/// 一次 `StartService` 从发出到收尾（含 `settle_clash_mode`）的这段时间。
-///
-/// 期间推来的 Clash 模式可能是旧实例的，也可能是新实例从缓存里带出来、还没纠正
-/// 的，都不是用户选的，所以不记。
-struct StartInFlight(Arc<AtomicUsize>);
-
-impl StartInFlight {
-    fn begin(state: &SingboxState) -> Self {
-        state.starts_in_flight.fetch_add(1, Ordering::SeqCst);
-        Self(state.starts_in_flight.clone())
-    }
-}
-
-impl Drop for StartInFlight {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-fn is_starting(state: &SingboxState) -> bool {
-    state.starts_in_flight.load(Ordering::SeqCst) > 0
-}
-
 /// 正在跑（或正在起来）的档案 id，没有实例就是 `None`。
 ///
 /// 没有启动记录时退回到选中的那份：从没有这条记录的旧版本更新上来时，实例可能
 /// 已经在跑了。
 pub fn running_profile_id(state: &SingboxState, store: &Store) -> Option<String> {
-    if !is_starting(state) && !get_daemon_state(state).active() {
+    if !get_daemon_state(state).active() {
         return None;
     }
-    settings::running_profile(store)
-        .map(|running| running.id)
+    settings::last_started_profile(store)
         .or_else(|| settings::selected_profile(store).ok().flatten())
 }
 
@@ -522,22 +492,7 @@ async fn run_reconciliation_attempt(app: &AppHandle, state: &SingboxState) -> At
     let _session = app
         .try_state::<std::sync::Arc<crate::services::resident::ResidentState>>()
         .map(|resident| {
-            let app_for_mode = app.clone();
-            let state_for_mode = state.clone();
-            crate::services::resident::spawn_session(
-                resident.inner().clone(),
-                connection.clone(),
-                std::sync::Arc::new(move |mode: &str| {
-                    if is_starting(&state_for_mode) {
-                        return;
-                    }
-                    if let Some(store) = app_for_mode.try_state::<Store>()
-                        && let Err(e) = settings::remember_clash_mode(store.inner(), mode)
-                    {
-                        tracing::warn!(error = ?e, "failed to remember the clash mode");
-                    }
-                }),
-            )
+            crate::services::resident::spawn_session(resident.inner().clone(), connection.clone())
         });
 
     // 只给**建流**这一步设时限，不给流本身 —— 订阅建立之后长时间没有新消息
@@ -613,18 +568,6 @@ pub fn spawn_reconciliation_loop(app: AppHandle, state: SingboxState) {
     });
 }
 
-/// 档案没写 `default_mode` 时上游自己用的那个（`clashmode.NewManager`）。
-const UPSTREAM_DEFAULT_CLASH_MODE: &str = "Rule";
-
-#[derive(Debug)]
-struct ComposedConfig {
-    content: String,
-    /// 这份配置自己的默认模式，不算用户选过的。
-    base_mode: String,
-    /// 这次启动应该处在的模式。
-    mode: String,
-}
-
 /// 合成真正交给 `StartService` 的配置内容：档案自身的 JSON，先叠用户的
 /// override（若启用），再把 fresh-box 自己的 priority config 盖在最上层。
 ///
@@ -637,7 +580,7 @@ struct ComposedConfig {
 /// otherwise ignored rather than failing the start outright — see
 /// `apply_priority_config`'s own doc comment for why each of its fields is
 /// independent best-effort in the same way.
-fn build_config_content(store: &Store, profile_id: &str) -> Result<ComposedConfig, CommandError> {
+fn build_config_content(store: &Store, profile_id: &str) -> Result<String, CommandError> {
     let content = crate::store::profiles::read_content(store, profile_id)?;
     let mut base_config = crate::config::jsonc::parse_profile_config(&content)?;
 
@@ -646,70 +589,11 @@ fn build_config_content(store: &Store, profile_id: &str) -> Result<ComposedConfi
     }
 
     let priority_config = crate::config::priority::load_priority_config_inner(store)?;
-    let base_mode = base_config
-        .pointer("/experimental/clash_api/default_mode")
-        .and_then(serde_json::Value::as_str)
-        .filter(|mode| !mode.is_empty())
-        .unwrap_or(UPSTREAM_DEFAULT_CLASH_MODE)
-        .to_string();
-    let last_mode = settings::last_clash_mode(store, profile_id);
-    if let Err(e) = crate::config::apply_priority_config(
-        &mut base_config,
-        &priority_config,
-        last_mode.as_deref(),
-    ) {
+    if let Err(e) = crate::config::apply_priority_config(&mut base_config, &priority_config) {
         tracing::warn!(error = ?e, "failed to apply priority configuration");
     }
 
-    Ok(ComposedConfig {
-        content: serde_json::to_string_pretty(&base_config)?,
-        mode: last_mode.unwrap_or_else(|| base_mode.clone()),
-        base_mode,
-    })
-}
-
-/// 实例起来之后，把模式拉回这份档案该有的那个。
-///
-/// 光写 `default_mode` 不够：配置开了 `cache_file` 时，上游优先用缓存里存的模式
-/// （`clashmode.Manager.Start`），而那份缓存由所有档案共用 —— 在 A 里切到 Global，
-/// 换到 B 也会变成 Global。
-///
-/// 失败只记日志：实例已经起来了，模式不对用户看得见也改得回来。
-async fn settle_clash_mode(connection: &DaemonConnection, wanted: String) {
-    // 两次调用都限时：这段时间界面上的启动操作还算没完。
-    let status = match with_timeout(
-        "GetClashModeStatus",
-        HANDSHAKE_TIMEOUT,
-        connection.clash_mode_status(),
-    )
-    .await
-    {
-        Ok(status) => status,
-        Err(e) => {
-            tracing::debug!(error = %e, "could not read the clash mode after starting");
-            return;
-        }
-    };
-    if !needs_mode_change(&status.current_mode, &status.mode_list, &wanted) {
-        return;
-    }
-    if let Err(e) = with_timeout(
-        "SetClashMode",
-        HANDSHAKE_TIMEOUT,
-        connection.set_clash_mode(wanted),
-    )
-    .await
-    {
-        tracing::warn!(error = %e, "failed to restore the profile's clash mode");
-    }
-}
-
-/// 上游比较模式名时不分大小写，这里一样。
-fn needs_mode_change(current: &str, available: &[String], wanted: &str) -> bool {
-    !current.eq_ignore_ascii_case(wanted)
-        && available
-            .iter()
-            .any(|mode| mode.eq_ignore_ascii_case(wanted))
+    Ok(serde_json::to_string_pretty(&base_config)?)
 }
 
 // ── Public async commands ──────────────────────────────────────────────────
@@ -784,10 +668,10 @@ pub async fn start_with_profile(
     // 合成配置要读 SQLite 和配置内容文件，都是同步 I/O —— 挪到阻塞线程池上，
     // 别按住 tokio 的工作线程（审计项 L-19）。
     let compose_id = profile_id.to_string();
-    let (composed, options) = store
+    let (config_content, options) = store
         .run_blocking(move |store| {
-            let composed = build_config_content(store, &compose_id)?;
-            Ok((composed, build_start_options(store)))
+            let content = build_config_content(store, &compose_id)?;
+            Ok((content, build_start_options(store)))
         })
         .await?;
 
@@ -798,34 +682,22 @@ pub async fn start_with_profile(
     // 和 20 秒超时才回得来。这里用的是同一个 sing-box 解析器
     // （`ApplicationService.CheckConfig`），所以它放行的 daemon 一定也放行，
     // 不会平白多拦下能跑的配置。
-    crate::daemon::validate::check_config(&composed.content).await?;
+    crate::daemon::validate::check_config(&config_content).await?;
 
     let connection = get_connection(state).await?;
 
     // 先记下来再发：这次调用可能 20 秒后超时返回，而实例随后才起来（首次下载
     // 远程规则集时就会这样），那时也得知道跑的是哪一份。
-    let running = RunningProfile {
-        id: profile_id.to_string(),
-        base_mode: composed.base_mode,
-    };
+    let started_id = profile_id.to_string();
     store
-        .run_blocking(move |store| settings::set_running_profile(store, &running))
+        .run_blocking(move |store| settings::set_last_started_profile(store, &started_id))
         .await?;
 
-    let _in_flight = StartInFlight::begin(state);
-    let seq = state.start_seq.fetch_add(1, Ordering::SeqCst) + 1;
     with_lifecycle_timeout(
         "start sing-box service",
-        connection.start_service(composed.content, options),
+        connection.start_service(config_content, options),
     )
-    .await?;
-
-    // 等待期间又启动了另一份：现在跑着的（或马上要跑的）是它，别拿这份的模式去
-    // 改它。
-    if state.start_seq.load(Ordering::SeqCst) == seq {
-        settle_clash_mode(&connection, composed.mode).await;
-    }
-    Ok(())
+    .await
 }
 
 pub async fn stop(state: &SingboxState) -> Result<(), CommandError> {
@@ -940,7 +812,7 @@ mod tests {
         // 接受，否则就是「导得进来、启动不了」。
         let (store, id) =
             store_with_profile("{\n  // 日志\n  \"log\": { \"level\": \"info\", },\n}");
-        let composed = build_config_content(&store, &id).expect("compose").content;
+        let composed = build_config_content(&store, &id).expect("compose");
         let value: serde_json::Value = serde_json::from_str(&composed).expect("strict json");
         assert!(value["log"].is_object());
     }
@@ -966,22 +838,22 @@ mod tests {
     #[test]
     fn the_profile_content_is_the_base() {
         let (store, id) = store_with_profile(BASE);
-        let composed = build_config_content(&store, &id).expect("compose").content;
+        let composed = build_config_content(&store, &id).expect("compose");
         let value: serde_json::Value = serde_json::from_str(&composed).expect("valid json");
         assert_eq!(value["outbounds"][0]["tag"], "direct");
     }
 
     #[test]
-    fn clash_api_is_injected_even_when_the_profile_has_no_experimental_block() {
-        // 没有它 daemon 就不会构造 `ClashServer`，代理页、模式切换、测速、
-        // 连接全是空的 —— 这是技术必需，不是可选项。
-        let (store, id) = store_with_profile(BASE);
-        let composed = build_config_content(&store, &id).expect("compose").content;
+    fn the_profiles_clash_api_block_is_passed_through_untouched() {
+        // 和官方客户端一样：HTTP 端口开不开、默认什么模式，都由配置自己说了算。
+        let block = r#"{ "external_controller": "127.0.0.1:9090", "default_mode": "Global" }"#;
+        let (store, id) = store_with_profile(&format!(
+            r#"{{ "experimental": {{ "clash_api": {block} }} }}"#
+        ));
+        let composed = build_config_content(&store, &id).expect("compose");
         let value: serde_json::Value = serde_json::from_str(&composed).expect("valid json");
-        assert_eq!(
-            value["experimental"]["clash_api"]["external_controller"],
-            ""
-        );
+        let expected: serde_json::Value = serde_json::from_str(block).unwrap();
+        assert_eq!(value["experimental"]["clash_api"], expected);
     }
 
     #[test]
@@ -993,7 +865,7 @@ mod tests {
         )
         .expect("save override");
         // 存了但没启用 —— 不该生效。
-        let composed = build_config_content(&store, &id).expect("compose").content;
+        let composed = build_config_content(&store, &id).expect("compose");
         let value: serde_json::Value = serde_json::from_str(&composed).expect("valid json");
         assert_eq!(value["outbounds"][0]["tag"], "direct");
     }
@@ -1008,7 +880,7 @@ mod tests {
         .expect("save override");
         crate::config::config_override::enable_config_override_inner(&store).expect("enable");
 
-        let composed = build_config_content(&store, &id).expect("compose").content;
+        let composed = build_config_content(&store, &id).expect("compose");
         let value: serde_json::Value = serde_json::from_str(&composed).expect("valid json");
         assert_eq!(value["dns"]["servers"][0]["address"], "1.1.1.1");
         assert_eq!(value["outbounds"][0]["tag"], "direct", "base survives");
@@ -1039,71 +911,10 @@ mod tests {
         )
         .expect("save priority");
 
-        let composed = build_config_content(&store, &id).expect("compose").content;
+        let composed = build_config_content(&store, &id).expect("compose");
         let value: serde_json::Value = serde_json::from_str(&composed).expect("valid json");
         assert_eq!(value["log"]["level"], "warn", "priority wins over override");
         assert_eq!(value["inbounds"][0]["stack"], "gvisor");
-    }
-
-    #[test]
-    fn the_remembered_clash_mode_is_written_back() {
-        // 审计项 M-09：记得住上次选的模式才不会每次启动都被打回 Rule；
-        // 没记住过就干脆不写这个字段。
-        let (store, id) = store_with_profile(BASE);
-        let composed = build_config_content(&store, &id).expect("compose").content;
-        let value: serde_json::Value = serde_json::from_str(&composed).expect("valid json");
-        assert!(
-            value["experimental"]["clash_api"]
-                .get("default_mode")
-                .is_none()
-        );
-
-        settings::set_running_profile(
-            &store,
-            &RunningProfile {
-                id: id.clone(),
-                base_mode: "Rule".into(),
-            },
-        )
-        .expect("record the running profile");
-        settings::remember_clash_mode(&store, "global").expect("remember mode");
-        let composed = build_config_content(&store, &id).expect("compose").content;
-        let value: serde_json::Value = serde_json::from_str(&composed).expect("valid json");
-        assert_eq!(value["experimental"]["clash_api"]["default_mode"], "global");
-    }
-
-    #[test]
-    fn the_wanted_mode_is_the_remembered_one_or_the_profiles_own() {
-        let (store, plain) = store_with_profile(BASE);
-        let composed = build_config_content(&store, &plain).expect("compose");
-        assert_eq!(composed.base_mode, "Rule");
-        assert_eq!(composed.mode, "Rule");
-
-        let own = r#"{ "experimental": { "clash_api": { "default_mode": "Direct" } } }"#;
-        let own = crate::store::profiles::create(&store, "own", None, own)
-            .expect("create profile")
-            .id;
-        let composed = build_config_content(&store, &own).expect("compose");
-        assert_eq!(composed.base_mode, "Direct");
-        assert_eq!(composed.mode, "Direct");
-
-        // 在别的档案上选的模式不影响它。
-        let running = RunningProfile {
-            id: plain.clone(),
-            base_mode: "Rule".into(),
-        };
-        settings::set_running_profile(&store, &running).unwrap();
-        settings::remember_clash_mode(&store, "Global").unwrap();
-        assert_eq!(build_config_content(&store, &own).unwrap().mode, "Direct");
-        assert_eq!(build_config_content(&store, &plain).unwrap().mode, "Global");
-    }
-
-    #[test]
-    fn the_mode_is_only_changed_to_one_the_instance_knows() {
-        let modes = ["Rule".to_string(), "Global".to_string()];
-        assert!(needs_mode_change("Global", &modes, "rule"));
-        assert!(!needs_mode_change("Rule", &modes, "rule"));
-        assert!(!needs_mode_change("Rule", &modes, "Direct"));
     }
 
     #[test]
@@ -1135,11 +946,7 @@ mod tests {
             Some("selected")
         );
 
-        let running = RunningProfile {
-            id: "started".into(),
-            base_mode: "Rule".into(),
-        };
-        settings::set_running_profile(&store, &running).unwrap();
+        settings::set_last_started_profile(&store, "started").unwrap();
         assert_eq!(
             running_profile_id(&state, &store).as_deref(),
             Some("started")
@@ -1150,15 +957,6 @@ mod tests {
             .phase_tx
             .send(connected(SingboxRunState::Idle))
             .unwrap();
-        assert_eq!(running_profile_id(&state, &store), None);
-
-        // `StartService` 已经发出、相位还没推过来的那一小段也算。
-        let in_flight = StartInFlight::begin(&state);
-        assert_eq!(
-            running_profile_id(&state, &store).as_deref(),
-            Some("started")
-        );
-        drop(in_flight);
         assert_eq!(running_profile_id(&state, &store), None);
     }
 
