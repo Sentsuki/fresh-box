@@ -185,15 +185,11 @@ impl Default for SingboxState {
 }
 
 /// 正在跑（或正在起来）的档案 id，没有实例就是 `None`。
-///
-/// 没有启动记录时退回到选中的那份：从没有这条记录的旧版本更新上来时，实例可能
-/// 已经在跑了。
 pub fn running_profile_id(state: &SingboxState, store: &Store) -> Option<String> {
     if !get_daemon_state(state).active() {
         return None;
     }
     settings::last_started_profile(store)
-        .or_else(|| settings::selected_profile(store).ok().flatten())
 }
 
 /// Get a handle to the live gRPC connection, if one exists. Used by the
@@ -922,6 +918,7 @@ mod tests {
         let store = Store::open_in_memory().expect("in-memory store");
         let state = SingboxState::new();
         settings::set_selected_profile(&store, Some("selected")).unwrap();
+        settings::set_last_started_profile(&store, "started").unwrap();
         let connected = |run_state| ConnectionPhase::Connected {
             status: SingboxStatus {
                 state: run_state,
@@ -936,17 +933,10 @@ mod tests {
             .unwrap();
         assert_eq!(running_profile_id(&state, &store), None);
 
-        // 在跑但没有启动记录：退回到选中的那份。
         state
             .phase_tx
             .send(connected(SingboxRunState::Started))
             .unwrap();
-        assert_eq!(
-            running_profile_id(&state, &store).as_deref(),
-            Some("selected")
-        );
-
-        settings::set_last_started_profile(&store, "started").unwrap();
         assert_eq!(
             running_profile_id(&state, &store).as_deref(),
             Some("started")
