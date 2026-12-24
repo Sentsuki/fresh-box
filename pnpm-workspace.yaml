@@ -6,7 +6,6 @@ allowBuilds:
   '@bufbuild/buf': true
   esbuild: true
 
-onlyBuiltDependencies:
-  - '@bufbuild/buf'
-  - '@tailwindcss/oxide'
-  - esbuild
+permissions:
+  '@tanstack/react-table':
+    skills: false
